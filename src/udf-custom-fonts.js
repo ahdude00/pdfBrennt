@@ -1,8 +1,5 @@
 import fontkit from "@pdf-lib/fontkit";
-
-export function udfFontFamilyKey(family) {
-  return (family ?? "").normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
-}
+import { udfFontFamilyKey } from "./udf-font-presets.js";
 
 function readTrueTypeTables(view, fileName) {
   const invalid = `“${fileName}” okunabilir bir yazı tipi dosyası değil.`;

@@ -7,7 +7,7 @@ Telefon ve bilgisayarda tarayıcıdan açılan bir PDF araç kutusu. Ana sayfada
 | Ekran | Akış |
 | --- | --- |
 | **Ana sayfa** | En üstte PDF Dönüştür, PDF Birleştir ve PDF Ayır. Devamında sıkıştırma, sayfa düzenleme, PDF’den görsel alma, filigran, sayfa numaralandırma, OCR ve şifreleme araçları. Masaüstünde kart ızgarası, telefonda dokunmaya uygun kartlar. |
-| **PDF Dönüştür** | PNG, JPEG veya TIFF seç → sayfa boyutunu belirle → PDF’yi önizle ve indir. UDF sekmesinde bir UYAP belgesi seç → PDF’yi önizle ve indir. Office sekmesi yerel PDF dışa aktarma seçeneğini gösterir. |
+| **PDF Dönüştür** | PNG, JPEG veya TIFF seç → sayfa boyutunu belirle → PDF’yi önizle ve indir. UDF sekmesinde bir UYAP belgesi seç → PDF’yi önizle ve indir. Word sekmesinde DOCX belgeleri seç → PDF’yi önizle ve indir. Excel ve PowerPoint için yerel PDF dışa aktarma seçeneği gösterilir. |
 | **PDF Birleştir** | En az iki PDF ekle → dosyaları sürükleyerek veya yukarı/aşağı düğmeleriyle sırala → her satırda **Tüm sayfalar** ya da **Sayfa aralığı** seç → toplam sayfa sayısını gör → birleştir. Örneğin `1-3, 7` dört sayfayı alır. Geçersiz aralık ilgili satırda gösterilir. |
 | **PDF Ayır** | Bir PDF aç → küçük resimlerden veya aralık alanından sayfaları seç → seçilenleri tek PDF’ye al, her aralıktan ayrı bir PDF üret veya her sayfayı ayrı çıkar. Birden fazla çıktı ZIP ile birlikte indirilebilir. |
 
@@ -55,7 +55,13 @@ Bağımsız tarayıcı motoru UDF 1.8 belgelerini kapsar. Kurallar, kullanıcın
 
 ### Office denemesi
 
-İki tarayıcı motoru, sentetik DOCX, PPTX ve XLSX belgelerini PDF’ye çevirdi. İki adayda da sekiz sayfanın metni, sayfa ölçüleri ve yönü masaüstü LibreOffice 26.8.3 ile eşleşti. Bir aday sekiz sayfada görüntü düzeyinde eşleşti. Diğeri yedi sayfada eşleşti ve bir Excel sayfasında küçük görüntü farkı vardı. Her iki motor da 1 GiB WebAssembly belleği ayırdı. Microsoft Office ve fiziksel telefon karşılaştırmaları bekliyor. Office sekmesi bu nedenle **Yakında** olarak gösteriliyor. [Skitionek](https://github.com/Skitionek/serverless-office-converter) · [eze-paz v0.2.0](https://github.com/eze-paz/libreoffice-wasm/releases/tag/v0.2.0)
+İki tarayıcı motoru, sentetik DOCX, PPTX ve XLSX belgelerini PDF’ye çevirdi. İki adayda da sekiz sayfanın metni, sayfa ölçüleri ve yönü masaüstü LibreOffice 26.8.3 ile eşleşti. Bir aday sekiz sayfada görüntü düzeyinde eşleşti. Diğeri yedi sayfada eşleşti ve bir Excel sayfasında küçük görüntü farkı vardı. Her iki motor da 1 GiB WebAssembly belleği ayırdı. Microsoft Office ve fiziksel telefon karşılaştırmaları bekliyor. Excel ve PowerPoint bu nedenle **Yakında** olarak gösteriliyor. [Skitionek](https://github.com/Skitionek/serverless-office-converter) · [eze-paz v0.2.0](https://github.com/eze-paz/libreoffice-wasm/releases/tag/v0.2.0)
+
+### Word (DOCX) — uygulandı
+
+LibreOffice WebAssembly paketi yaklaşık 250 MB yer kaplar ve özel tarayıcı başlıkları ister. Bu yüzden Word için JavaScript ile yazılmış [reamkit](https://github.com/alex-krassavin/reamkit) seçildi. Motor yaklaşık 2 MB’tır, ilk Word belgesinde yüklenir ve worker’da çalışır. Word düzen kuralları (`layoutProfile: "word"`) kullanılır, yazı tipi indirme kapalıdır.
+
+`test/word` altındaki altı sentetik belgenin beşi, masaüstü LibreOffice çıktısıyla karşılaştırılır. Sayfa sayısı ve metin beşinde de aynıdır. Satırların en az %90’ı aynı yerde bölünür; iki sütunlu belgede bu oran daha düşüktür. Altıncı belge izlenen değişiklikleri sınar. Word’ün kendi PDF çıktısıyla karşılaştırma ve fiziksel telefon denemesi bekliyor. Belgeleri `tools/word/make_cases.py`, referansı `tools/word/reference.py`, yedek yazı tipini `tools/word/make_fallback_font.py` üretir.
 
 ## Uygulama sırası
 
