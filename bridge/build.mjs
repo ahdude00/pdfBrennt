@@ -2,26 +2,15 @@
 // public/kopru/pdfbrennt-kopru.jar, which the site offers for download.
 // It needs a JDK: JAVA_HOME, a JDK under C:/Program Files/Java, or javac on PATH.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipSync, strToU8 } from "fflate";
+import { findJavac } from "./javac.mjs";
 
 const bridgeDir = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const root = join(bridgeDir, "..");
 const output = join(root, "public", "kopru", "pdfbrennt-kopru.jar");
-const exe = process.platform === "win32" ? ".exe" : "";
-
-function findJavac() {
-  const home = process.env.JAVA_HOME;
-  if (home && existsSync(join(home, "bin", `javac${exe}`))) return join(home, "bin", `javac${exe}`);
-  const windowsRoot = "C:/Program Files/Java";
-  if (process.platform === "win32" && existsSync(windowsRoot)) {
-    const jdk = readdirSync(windowsRoot).filter(name => /^jdk/.test(name)).sort().at(-1);
-    if (jdk && existsSync(join(windowsRoot, jdk, "bin", "javac.exe"))) return join(windowsRoot, jdk, "bin", "javac.exe");
-  }
-  return `javac${exe}`;
-}
 
 const classes = mkdtempSync(join(tmpdir(), "pdfbrennt-kopru-"));
 try {
