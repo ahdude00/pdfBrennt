@@ -31,7 +31,7 @@ function rowButton(action, file, name, glyph, disabled = false) {
 
 function sortableRow(file, index, view, rangeOptions = false) {
   const tag = file.format === "JPEG" ? "JPG" : file.format;
-  const color = rangeOptions ? "" : { UDF: "amber", DOCX: "blue" }[file.format] ?? "teal";
+  const color = rangeOptions ? "" : { UDF: "amber", DOCX: "blue", XLSX: "teal" }[file.format] ?? "teal";
   const range = rangeOptions ? `<div class="range-row">
     <label for="mode-${file.id}">Sayfalar</label>
     <select class="control" id="mode-${file.id}" data-merge-mode="${file.id}" aria-label="${e(file.name)} sayfa seçimi">
@@ -102,8 +102,8 @@ function modeButton(mode, value, label, current) {
 }
 
 function officeNote() {
-  return `<div class="notice udf-notice">${icon("info", 18)}<span><strong>Excel ve PowerPoint · Yakında</strong><br>
-    Bu belgeleri Office veya ücretsiz LibreOffice ile PDF olarak dışa aktarabilirsiniz.
+  return `<div class="notice udf-notice">${icon("info", 18)}<span><strong>PowerPoint · Yakında</strong><br>
+    Sunumları Office veya ücretsiz LibreOffice ile PDF olarak dışa aktarabilirsiniz.
     <a href="https://help.libreoffice.org/latest/en-US/text/shared/01/ref_pdf_export.html" target="_blank" rel="noreferrer">LibreOffice yardımı</a></span></div>`;
 }
 
@@ -129,12 +129,33 @@ function fontPicker(detail) {
     </label>`;
 }
 
+const officeTypes = {
+  word: { label: "Word belgesi", format: "DOCX", accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  excel: { label: "Excel dosyası", format: "XLSX", accept: ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+};
+
+function excelSettings(view) {
+  const option = (value, label, current) => `<option value="${value}" ${current === value ? "selected" : ""}>${label}</option>`;
+  const disabled = view.loading || view.busy ? "disabled" : "";
+  return `<label class="field-label excel-setting" for="excel-layout">Sayfa düzeni</label>
+    <select class="control image-size" id="excel-layout" ${disabled}>
+      ${option("original", "Excel’deki baskı ayarları", view.layout)}
+      ${option("fit", "Sütunları sayfaya sığdır", view.layout)}
+      ${option("fit-landscape", "Yatay sayfa, sütunları sığdır", view.layout)}
+    </select>
+    <label class="field-label excel-setting" for="excel-numbers">Sayı ve tarih biçimi</label>
+    <select class="control image-size" id="excel-numbers" ${disabled}>
+      ${option("tr", "Türkçe · 1.234,56 · Mart", view.numbers)}
+      ${option("en", "İngilizce · 1,234.56 · March", view.numbers)}
+    </select>`;
+}
+
 function suppliedFonts(supplied) {
   return `<ul class="udf-font-list" aria-label="Eklenen yazı tipleri">${supplied.map(({ family, faces }) =>
     `<li><strong>${e(family)}</strong><span>${Object.keys(faces).map(face => udfFaceLabels[face]).join(", ")} eklendi</span></li>`).join("")}</ul>`;
 }
 
-function wordFontSettings(view) {
+function officeFontSettings(view) {
   const supplied = Array.from(view.fonts.values());
   return `<div class="setting-box udf-font-settings">
     <div class="udf-font-heading">
@@ -258,9 +279,11 @@ export function convertScreen(view) {
   const image = view.kind === "image";
   const udf = view.kind === "udf";
   const active = view[view.kind] ?? view;
+  const office = officeTypes[view.kind];
   const source = `<div class="mode-options" role="group" aria-label="Dosya türü">
       ${modeButton("convert", "image", "PNG / JPEG / TIFF", view.kind)}
       ${modeButton("convert", "word", "Word (DOCX)", view.kind)}
+      ${modeButton("convert", "excel", "Excel (XLSX)", view.kind)}
       ${modeButton("convert", "udf", "UYAP (UDF)", view.kind)}
     </div>
     ${image ? `
@@ -272,13 +295,14 @@ export function convertScreen(view) {
         ${view.udf.files.length ? `<ol class="file-list">${view.udf.files.map((file, index) => sortableRow(file, index, view.udf)).join("")}</ol>` : ""}
         ${view.udf.files.length && view.udf.files.every(file => file.bridgeOnly) ? "" : udfFontSettings(view.udf)}
       ` : `
-        ${uploadZone("word-input", active.files.length ? "Word belgesi ekle" : "Word belgesi seç", "Bir veya daha fazla DOCX seçin ya da buraya sürükleyin. Her biri en çok 50 MB olabilir.", ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document", true)}
+        ${uploadZone(`${view.kind}-input`, `${office.label} ${active.files.length ? "ekle" : "seç"}`, `Bir veya daha fazla ${office.format} seçin ya da buraya sürükleyin. Her biri en çok 50 MB olabilir.`, office.accept, true)}
         ${active.files.length ? `<ol class="file-list">${active.files.map((file, index) => sortableRow(file, index, active)).join("")}</ol>` : ""}
-        ${wordFontSettings(active)}
+        ${officeFontSettings(active)}
         ${officeNote()}`}`;
   const description = image
     ? "Görselleri cihazınızda PDF’ye dönüştürün. Her görsel, çok sayfalı TIFF’lerde her sayfa bir PDF sayfası olur."
     : udf ? "UYAP belgelerini cihazınızda PDF’ye dönüştürün. Birden çok belgeyi ayrı PDF’lere ya da tek PDF’ye çevirebilirsiniz."
+    : view.kind === "excel" ? "Excel tablolarını cihazınızda PDF’ye dönüştürün. Görünen her çalışma sayfası, baskı düzeniyle PDF’ye eklenir."
     : "Word belgelerini cihazınızda PDF’ye dönüştürün. Birden çok belgeyi ayrı PDF’lere ya da tek PDF’ye çevirebilirsiniz.";
   return `${toolHeader("donustur", description)}
     <div class="workspace">
@@ -308,10 +332,11 @@ export function convertScreen(view) {
         ${privacyNote()}
         ${udfBridgeBox(active)}
       </aside>` : `<aside class="panel summary" aria-labelledby="preview-heading">
-        <h2 id="preview-heading">Word’den PDF’ye</h2>
-        ${documentOutputSettings(active, "DOCX")}
-        ${actionButton("word", "PDF’ye dönüştür", active)}
-        <p class="context-note">${icon("info", 15)}<span>Karmaşık belgelerde satır ve sayfa sonları Word’den farklı olabilir. İndirmeden önce önizlemeyi kontrol edin.</span></p>
+        <h2 id="preview-heading">${view.kind === "excel" ? "Excel’den" : "Word’den"} PDF’ye</h2>
+        ${documentOutputSettings(active, office.format)}
+        ${view.kind === "excel" ? excelSettings(active) : ""}
+        ${actionButton(view.kind, "PDF’ye dönüştür", active)}
+        <p class="context-note">${icon("info", 15)}<span>Karmaşık belgelerde satır ve sayfa sonları ${view.kind === "excel" ? "Excel’den" : "Word’den"} farklı olabilir. İndirmeden önce önizlemeyi kontrol edin.</span></p>
         ${privacyNote()}
       </aside>`}
     </div>${resultPanel(active.result)}`;
