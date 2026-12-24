@@ -31,7 +31,7 @@ function rowButton(action, file, name, glyph, disabled = false) {
 
 function sortableRow(file, index, view, rangeOptions = false) {
   const tag = file.format === "JPEG" ? "JPG" : file.format;
-  const color = rangeOptions ? "" : file.format === "UDF" ? "amber" : "teal";
+  const color = rangeOptions ? "" : { UDF: "amber", DOCX: "blue" }[file.format] ?? "teal";
   const range = rangeOptions ? `<div class="range-row">
     <label for="mode-${file.id}">Sayfalar</label>
     <select class="control" id="mode-${file.id}" data-merge-mode="${file.id}" aria-label="${e(file.name)} sayfa seçimi">
@@ -101,9 +101,9 @@ function modeButton(mode, value, label, current) {
   return `<button type="button" class="mode-button" data-mode="${mode}" data-value="${value}" aria-pressed="${current === value}">${label}</button>`;
 }
 
-function convertHelp() {
-  return `<div class="notice">${icon("info", 18)}<span><strong>Office dönüşümü · Yakında</strong><br>
-    Belgenizi Office veya ücretsiz LibreOffice ile PDF olarak dışa aktarabilirsiniz.
+function officeNote() {
+  return `<div class="notice udf-notice">${icon("info", 18)}<span><strong>Excel ve PowerPoint · Yakında</strong><br>
+    Bu belgeleri Office veya ücretsiz LibreOffice ile PDF olarak dışa aktarabilirsiniz.
     <a href="https://help.libreoffice.org/latest/en-US/text/shared/01/ref_pdf_export.html" target="_blank" rel="noreferrer">LibreOffice yardımı</a></span></div>`;
 }
 
@@ -119,6 +119,32 @@ function udfFontRequirements(files) {
     merged.set(key, entry);
   }
   return [...merged.values()];
+}
+
+function fontPicker(detail) {
+  return `<label class="drop-zone udf-font-picker" for="document-font-input">
+      <input id="document-font-input" class="visually-hidden" type="file" accept=".ttf,font/ttf" multiple>
+      <span class="icon">${icon("upload", 19)}</span>
+      <span class="drop-copy"><strong>Yazı tipi ekle</strong><small>${detail}</small></span>
+    </label>`;
+}
+
+function suppliedFonts(supplied) {
+  return `<ul class="udf-font-list" aria-label="Eklenen yazı tipleri">${supplied.map(({ family, faces }) =>
+    `<li><strong>${e(family)}</strong><span>${Object.keys(faces).map(face => udfFaceLabels[face]).join(", ")} eklendi</span></li>`).join("")}</ul>`;
+}
+
+function wordFontSettings(view) {
+  const supplied = Array.from(view.fonts.values());
+  return `<div class="setting-box udf-font-settings">
+    <div class="udf-font-heading">
+      <h3>Yazı tipleri</h3>
+      ${supplied.length ? '<button type="button" class="text-button" data-clear-fonts>Kaldır</button>' : ""}
+    </div>
+    <p>Belgeye gömülü yazı tipleri kullanılır. Calibri, Cambria, Arial, Times New Roman ve Courier New yerine harf genişlikleri aynı olan açık yazı tipleri gelir. Belgede başka bir yazı tipi varsa ya da birebir aynı görünümü istiyorsanız TTF dosyalarını ekleyin.</p>
+    ${fontPicker("TTF dosyaları cihazınızda kalır. Normal, kalın ve italik biçimler ayrı dosyalar olabilir.")}
+    ${supplied.length ? suppliedFonts(supplied) : ""}
+  </div>`;
 }
 
 function udfFontSettings(view) {
@@ -139,13 +165,8 @@ function udfFontSettings(view) {
     ${required.length ? `<ul class="udf-font-list" aria-label="${view.files.length > 1 ? "Belgelerde" : "Belgede"} kullanılan yazı tipleri">${required.map(({ family, faces }) =>
       `<li><strong>${e(family)}</strong><span>${faces.map(face => udfFaceLabels[face]).join(", ")}</span></li>`).join("")}</ul>` : ""}
     <p>Kaynak belgede kullanılan yazı tiplerinin TTF dosyalarını ekleyin. Kalın ve italik biçimler ayrı dosyalar olabilir.</p>
-    <label class="drop-zone udf-font-picker" for="udf-font-input">
-      <input id="udf-font-input" class="visually-hidden" type="file" accept=".ttf,font/ttf" multiple>
-      <span class="icon">${icon("upload", 19)}</span>
-      <span class="drop-copy"><strong>Yazı tipi ekle</strong><small>TTF dosyaları cihazınızda kalır.</small></span>
-    </label>
-    ${supplied.length ? `<ul class="udf-font-list" aria-label="Eklenen yazı tipleri">${supplied.map(({ family, faces }) =>
-      `<li><strong>${e(family)}</strong><span>${Object.keys(faces).map(face => udfFaceLabels[face]).join(", ")} eklendi</span></li>`).join("")}</ul>` :
+    ${fontPicker("TTF dosyaları cihazınızda kalır.")}
+    ${supplied.length ? suppliedFonts(supplied) :
       '<p>Orijinal TTF eklenmediğinde Times New Roman için Liberation Serif, Arial için Liberation Sans kullanılır.</p>'}
   </div>`;
 }
@@ -210,8 +231,8 @@ function udfBridgeBox(view) {
   </section>`;
 }
 
-// Output choice and summary for the selected UDF files.
-function udfOutputSettings(view) {
+// Output choice and summary for the selected UDF or Word files.
+function documentOutputSettings(view, format) {
   const count = view.files.length;
   const merged = count > 1 && view.output === "merged";
   const bridgeOnly = view.files.filter(file => file.bridgeOnly).length;
@@ -220,11 +241,11 @@ function udfOutputSettings(view) {
     ? `${count > 1 ? "Bu belgeler" : "Bu belge"} tarayıcıda dönüştürülemiyor. Aşağıdaki UYAP köprüsünü kullanın.`
     : `${bridgeOnly} belge tarayıcıda dönüştürülemiyor. ${bridgeOnly > 1 ? "Bu belgeleri" : "Bu belgeyi"} listeden çıkarın ya da tümünü aşağıdaki UYAP köprüsüyle dönüştürün.`;
   return `${count > 1 ? `<div class="mode-options udf-output" role="group" aria-label="Çıktı biçimi">
-      ${modeButton("udf-output", "separate", "Ayrı PDF’ler (ZIP)", view.output)}
-      ${modeButton("udf-output", "merged", "Tek PDF’de birleştir", view.output)}
+      ${modeButton("document-output", "separate", "Ayrı PDF’ler (ZIP)", view.output)}
+      ${modeButton("document-output", "merged", "Tek PDF’de birleştir", view.output)}
     </div>` : ""}
     <dl aria-live="polite">
-      <div><dt>Belge sayısı</dt><dd>${count ? `${count} UDF` : "—"}</dd></div>
+      <div><dt>Belge sayısı</dt><dd>${count ? `${count} ${format}` : "—"}</dd></div>
       <div><dt>Çıktı</dt><dd>${output}</dd></div>
     </dl>
     ${merged ? '<p class="panel-lead">Belgeler listedeki sırayla tek PDF’de birleştirilir.</p>' : ""}
@@ -236,10 +257,10 @@ function udfOutputSettings(view) {
 export function convertScreen(view) {
   const image = view.kind === "image";
   const udf = view.kind === "udf";
-  const active = udf ? view.udf : view;
+  const active = view[view.kind] ?? view;
   const source = `<div class="mode-options" role="group" aria-label="Dosya türü">
       ${modeButton("convert", "image", "PNG / JPEG / TIFF", view.kind)}
-      ${modeButton("convert", "office", "Word / Excel / PowerPoint", view.kind)}
+      ${modeButton("convert", "word", "Word (DOCX)", view.kind)}
       ${modeButton("convert", "udf", "UYAP (UDF)", view.kind)}
     </div>
     ${image ? `
@@ -250,18 +271,22 @@ export function convertScreen(view) {
         ${uploadZone("udf-input", view.udf.files.length ? "UDF ekle" : "UDF seç", "Bir veya daha fazla UDF seçin ya da buraya sürükleyin. Her biri en çok 16 MB olabilir.", ".udf", true)}
         ${view.udf.files.length ? `<ol class="file-list">${view.udf.files.map((file, index) => sortableRow(file, index, view.udf)).join("")}</ol>` : ""}
         ${view.udf.files.length && view.udf.files.every(file => file.bridgeOnly) ? "" : udfFontSettings(view.udf)}
-      ` : convertHelp()}`;
+      ` : `
+        ${uploadZone("word-input", active.files.length ? "Word belgesi ekle" : "Word belgesi seç", "Bir veya daha fazla DOCX seçin ya da buraya sürükleyin. Her biri en çok 50 MB olabilir.", ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document", true)}
+        ${active.files.length ? `<ol class="file-list">${active.files.map((file, index) => sortableRow(file, index, active)).join("")}</ol>` : ""}
+        ${wordFontSettings(active)}
+        ${officeNote()}`}`;
   const description = image
     ? "Görselleri cihazınızda PDF’ye dönüştürün. Her görsel, çok sayfalı TIFF’lerde her sayfa bir PDF sayfası olur."
     : udf ? "UYAP belgelerini cihazınızda PDF’ye dönüştürün. Birden çok belgeyi ayrı PDF’lere ya da tek PDF’ye çevirebilirsiniz."
-    : "Office belgelerini PDF olarak dışa aktarma seçeneklerini görün.";
+    : "Word belgelerini cihazınızda PDF’ye dönüştürün. Birden çok belgeyi ayrı PDF’lere ya da tek PDF’ye çevirebilirsiniz.";
   return `${toolHeader("donustur", description)}
     <div class="workspace">
       <section class="panel" aria-labelledby="source-heading">
         <div class="panel-title">
           <div><h2 id="source-heading">Kaynak dosyalar</h2><p class="panel-lead">${image ? "Dosya türünü seçin. Birden çok görseli sıralayabilirsiniz."
-            : udf ? "Dosya türünü seçin. Birden çok belgeyi sürükleyerek veya oklarla sıralayabilirsiniz." : "Dosya türünü seçin."}</p></div>
-          ${(image || udf) && active.files.length ? `<button type="button" class="text-button" data-clear ${active.loading || active.busy ? "disabled" : ""}>Tümünü kaldır</button>` : ""}
+            : "Dosya türünü seçin. Birden çok belgeyi sürükleyerek veya oklarla sıralayabilirsiniz."}</p></div>
+          ${active.files.length ? `<button type="button" class="text-button" data-clear ${active.loading || active.busy ? "disabled" : ""}>Tümünü kaldır</button>` : ""}
         </div>
         ${progressOrFiles(active, source)}
       </section>
@@ -278,12 +303,18 @@ export function convertScreen(view) {
         ${privacyNote()}
       </aside>` : udf ? `<aside class="panel summary" aria-labelledby="preview-heading">
         <h2 id="preview-heading">UDF’den PDF’ye</h2>
-        ${udfOutputSettings(active)}
+        ${documentOutputSettings(active, "UDF")}
         ${actionButton("udf", "PDF’ye dönüştür", active)}
         ${privacyNote()}
         ${udfBridgeBox(active)}
-      </aside>` : ""}
-    </div>${image || udf ? resultPanel(active.result) : ""}`;
+      </aside>` : `<aside class="panel summary" aria-labelledby="preview-heading">
+        <h2 id="preview-heading">Word’den PDF’ye</h2>
+        ${documentOutputSettings(active, "DOCX")}
+        ${actionButton("word", "PDF’ye dönüştür", active)}
+        <p class="context-note">${icon("info", 15)}<span>Karmaşık belgelerde satır ve sayfa sonları Word’den farklı olabilir. İndirmeden önce önizlemeyi kontrol edin.</span></p>
+        ${privacyNote()}
+      </aside>`}
+    </div>${resultPanel(active.result)}`;
 }
 
 const thumbnailSize = 8;

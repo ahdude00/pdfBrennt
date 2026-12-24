@@ -1,3 +1,4 @@
+import { zipSync } from "fflate";
 import { catalog, escapeHtml, home, icon, iconTile, renderCatalog } from "./ui.js";
 import { convertScreen, editScreen, imageScreen, imageSelectionSummary, mergeScreen, splitScreen, thumbnailSize } from "./screens.js";
 import { formatRange, parseRange } from "./page-ranges.js";
@@ -16,12 +17,13 @@ const state = {
   raster: { file: null, mode: "all", range: "", thumbOffset: 0, format: "png", dpi: 150 },
   convert: {
     files: [], kind: "image", size: "original",
-    // output: "separate" gives one PDF per UDF (a ZIP when there are several), "merged" one PDF.
+    // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
     udf: { files: [], output: "separate", fonts: new Map(), defaultFontFamily: defaultUdfFontFamily },
+    word: { files: [], output: "separate", fonts: new Map() },
   },
 };
 resetPageEdits(state.edit);
-const maxUdfFiles = 50;
+const maxDocuments = 50;
 const routes = {
   araclar: { key: "home", screen: home },
   birlestir: { key: "merge", screen: mergeScreen },
@@ -39,7 +41,12 @@ function activeKey() {
 }
 
 function toolView(key) {
-  return key === "convert" && state.convert.kind === "udf" ? state.convert.udf : state[key];
+  return key === "convert" ? state.convert[state.convert.kind] ?? state.convert : state[key];
+}
+
+// The views whose files each become a PDF of their own: UDF and Word documents.
+function holdsDocuments(view) {
+  return view === state.convert.udf || view === state.convert.word;
 }
 
 function updateCatalog() {
@@ -199,6 +206,10 @@ function render() {
     const fontDefault = app.querySelector("#udf-font-default");
     if (fontDefault) fontDefault.disabled = Boolean(busy || loading);
   }
+  if (key === "convert" && view.kind === "word") {
+    const { files, busy, loading } = view.word;
+    app.querySelector("#word-action").disabled = Boolean(busy || loading || !files.length);
+  }
   const canvas = app.querySelector("#result-canvas");
   if (canvas) void paintResult(toolView(key).result, canvas, app.querySelector("#preview-message"), signal);
 }
@@ -239,6 +250,7 @@ function discardResult(view) {
 
 function fileFormat(file, key) {
   if (key === "udf") return /\.udf$/i.test(file.name) ? "UDF" : "";
+  if (key === "word") return /\.docx$/i.test(file.name) ? "DOCX" : "";
   if (key !== "convert") return /\.pdf$/i.test(file.name) || file.type === "application/pdf" ? "PDF" : "";
   if (/\.png$/i.test(file.name) || file.type === "image/png") return "PNG";
   if (/\.jpe?g$/i.test(file.name) || file.type === "image/jpeg") return "JPEG";
@@ -254,10 +266,11 @@ function fileSizeLabel(bytes) {
 
 async function loadFiles(key, files) {
   const view = toolView(key);
-  if (!files.length || view.loading || view.busy || (key === "convert" && state.convert.kind === "office")) return;
+  if (!files.length || view.loading || view.busy) return;
   const udf = view === state.convert.udf;
+  const word = view === state.convert.word;
   const single = key === "split" || key === "edit" || key === "raster";
-  if (udf) discardResult(view);
+  if (udf || word) discardResult(view);
   view.loading = true;
   view.problem = "";
   renderActive(key);
@@ -265,18 +278,20 @@ async function loadFiles(key, files) {
   const sources = single ? files.slice(0, 1) : files;
   try {
     for (const file of sources) {
-      const format = fileFormat(file, udf ? "udf" : key);
+      const format = fileFormat(file, udf ? "udf" : word ? "word" : key);
       try {
         if (!format) {
-          const supported = udf ? "UDF" : key === "convert" ? "PNG, JPEG veya TIFF" : "PDF";
+          if (word && /\.(doc|rtf|odt)$/i.test(file.name)) throw new Error("Bu biçim desteklenmiyor. Belgeyi Word’de .docx olarak kaydedip yeniden seçin.");
+          const supported = udf ? "UDF" : word ? "DOCX" : key === "convert" ? "PNG, JPEG veya TIFF" : "PDF";
           throw new Error(`${supported} dosyası seçin.`);
         }
         if (!file.size) throw new Error("Dosya boş.");
         const attachment = { id: ++nextFileId, name: file.name, file, format };
         if (key === "convert") {
           attachment.kind = fileSizeLabel(file.size);
-          if (udf) {
-            if (view.files.length >= maxUdfFiles) throw new Error(`En fazla ${maxUdfFiles} UDF birlikte dönüştürülebilir.`);
+          if ((udf || word) && view.files.length >= maxDocuments) throw new Error(`En fazla ${maxDocuments} belge birlikte dönüştürülebilir.`);
+          if (word) await runPdfOperation("inspectWord", file);
+          else if (udf) {
             if (!file.size || file.size > bridgeFileSizeLimit) throw new Error("16 MB veya daha küçük, geçerli bir UDF seçin.");
             try {
               const { inspectUdfFonts } = await import("./udf-engine.js");
@@ -356,8 +371,8 @@ async function selectUdfDefaultFont(select) {
   }
 }
 
-async function addUdfFonts(files) {
-  const view = state.convert.udf;
+async function addDocumentFonts(files) {
+  const view = toolView("convert");
   if (!files.length || view.loading || view.busy) return;
   view.loading = true;
   view.problem = "";
@@ -365,6 +380,8 @@ async function addUdfFonts(files) {
   try {
     const { loadUdfCustomFonts } = await import("./udf-custom-fonts.js");
     const added = await loadUdfCustomFonts(files);
+    const whole = view === state.convert.word && [...added.values()].flatMap(({ faces }) => Object.values(faces)).find(({ subset }) => !subset);
+    if (whole) throw new Error(`“${whole.fileName}” PDF’ye yalnızca bütün olarak gömülebilir. Word dönüşümü bu yazı tipini kullanamaz.`);
     for (const [key, { family, faces }] of added) {
       view.fonts.set(key, { family, faces: { ...view.fonts.get(key)?.faces, ...faces } });
     }
@@ -375,7 +392,7 @@ async function addUdfFonts(files) {
     view.loading = false;
     const restoreFocus = toolView(activeKey()) === view && document.activeElement === document.body;
     renderActive("convert");
-    if (restoreFocus) app.querySelector("#udf-font-input")?.focus({ preventScroll: true });
+    if (restoreFocus) app.querySelector("#document-font-input")?.focus({ preventScroll: true });
   }
 }
 
@@ -406,18 +423,21 @@ function batchWarnings(outputs) {
     outputs.length > 1 && names.length < outputs.length ? `${names.join(", ")}: ${message}` : message);
 }
 
-// Converts the UDF files one after another, in the browser or through the UYAP bridge,
-// and returns one PDF, a merged PDF or a ZIP of PDFs.
-async function convertUdfFiles({ files, bridge, merged, fonts, family }, progress) {
-  // Loaded only when needed, so that a bridge request still follows the click directly
-  // (Chrome asks its permission for that request).
-  let engine;
-  const loadEngine = async () => (engine ??= await import("./udf-engine.js"));
+// The UDF engine loads only when needed, so that a bridge request still follows the click
+// directly (Chrome asks its permission for that request).
+async function convertUdf(file, { bridge, fonts, family }) {
+  if (bridge) return bridgeToPdf(file);
+  const { udfToPdf } = await import("./udf-engine.js");
+  return udfToPdf(file, fonts, family);
+}
+
+// Converts documents one after another and returns one PDF, a merged PDF or a ZIP of PDFs.
+async function convertDocuments({ files, merged, convert }, progress) {
   const outputs = [];
   for (const [index, attachment] of files.entries()) {
     progress(index + 1, files.length);
     try {
-      const result = bridge ? await bridgeToPdf(attachment.file) : await (await loadEngine()).udfToPdf(attachment.file, fonts, family);
+      const result = await convert(attachment.file);
       outputs.push({ ...result, name: attachment.name });
     } catch (error) {
       // A closed bridge or a refused permission is not about this file.
@@ -435,14 +455,15 @@ async function convertUdfFiles({ files, bridge, merged, fonts, family }, progres
   const used = new Set();
   const entries = {};
   for (const { bytes, name } of outputs) {
-    const base = outputName(name.replace(/\.udf$/i, ""), "pdf", "uyap-belgesi").replace(/\.pdf$/i, "");
+    const base = outputName(name.replace(/\.(udf|docx)$/i, ""), "pdf", "belge").replace(/\.pdf$/i, "");
     let entry = `${base}.pdf`;
     for (let copy = 2; used.has(entry.toLowerCase()); copy++) entry = `${base} (${copy}).pdf`;
     used.add(entry.toLowerCase());
     entries[entry] = bytes;
   }
   return {
-    bytes: (await loadEngine()).zipFiles(entries), mimeType: "application/zip",
+    // PDF streams are already compressed.
+    bytes: zipSync(entries, { level: 0 }), mimeType: "application/zip",
     pageCount: outputs.reduce((sum, output) => sum + output.pageCount, 0), fileCount: outputs.length, warnings,
   };
 }
@@ -482,14 +503,17 @@ function actionRequest(key, view, bridge = false) {
       name: outputName(name, extension, "gorseller"),
     };
   }
-  if (view === state.convert.udf) {
+  if (holdsDocuments(view)) {
     if (!view.files.length || (!bridge && view.files.some(file => file.bridgeOnly))) return null;
+    const udf = view === state.convert.udf;
+    const { fonts, defaultFontFamily: family } = view;
     const several = view.files.length > 1;
     const merged = several && view.output === "merged";
     const name = several
-      ? outputName("uyap-belgeleri", merged ? "pdf" : "zip", "uyap-belgeleri")
-      : outputName(view.files[0].name.replace(/\.udf$/i, ""), "pdf", "uyap-belgesi");
-    return { operation: "udf", args: [{ files: [...view.files], bridge, merged, fonts: view.fonts, family: view.defaultFontFamily }], name };
+      ? outputName(udf ? "uyap-belgeleri" : "word-belgeleri", merged ? "pdf" : "zip", "belgeler")
+      : outputName(view.files[0].name.replace(/\.(udf|docx)$/i, ""), "pdf", "belge");
+    const convert = udf ? file => convertUdf(file, { bridge, fonts, family }) : file => runPdfOperation("wordToPdf", file, fonts);
+    return { operation: "documents", args: [{ files: [...view.files], merged, convert }], name };
   }
   if (key === "convert" && view.files.length) {
     const name = view.files.length === 1 ? view.files[0].name.replace(/\.[^.]+$/, "") : "gorseller";
@@ -509,8 +533,8 @@ async function processFiles(key, { bridge = false } = {}) {
   renderActive(key);
   try {
     let result;
-    if (request.operation === "udf") {
-      result = await convertUdfFiles(...request.args, (done, total, message) => showProgress(key, view, message ?? (total > 1 ? `${done} / ${total} belge` : "")));
+    if (request.operation === "documents") {
+      result = await convertDocuments(...request.args, (done, total, message) => showProgress(key, view, message ?? (total > 1 ? `${done} / ${total} belge` : "")));
     } else if (request.operation === "pdfToImages") {
       const { pdfToImages } = await import("./pdf-images.js");
       result = await pdfToImages(...request.args, (done, total) => showProgress(key, view, `${done} / ${total} sayfa`));
@@ -644,7 +668,7 @@ app.addEventListener("input", ({ target }) => {
 });
 
 app.addEventListener("change", ({ target }) => {
-  if (target.id === "udf-font-input") void addUdfFonts([...target.files]);
+  if (target.id === "document-font-input") void addDocumentFonts([...target.files]);
   else if (target.id === "udf-font-default") void selectUdfDefaultFont(target);
   else if (target.type === "file") void loadFiles(activeKey(), [...target.files]);
   if (target.dataset.mergeMode) {
@@ -736,12 +760,12 @@ app.addEventListener("click", event => {
   if (button.hasAttribute("data-operation")) void processFiles(key);
   if (button.hasAttribute("data-bridge")) void processFiles(key, { bridge: true });
   if (button.hasAttribute("data-clear")) clearFiles(view);
-  if (button.hasAttribute("data-clear-fonts") && view === state.convert.udf) {
+  if (button.hasAttribute("data-clear-fonts") && holdsDocuments(view)) {
     view.fonts.clear();
     view.problem = "";
     discardResult(view);
     render();
-    app.querySelector("#udf-font-input")?.focus({ preventScroll: true });
+    app.querySelector("#document-font-input")?.focus({ preventScroll: true });
   }
   if (mode) {
     if (mode === "split" && view.mode !== value) {
@@ -753,7 +777,7 @@ app.addEventListener("click", event => {
       view.mode = value;
       discardRasterResult(view);
     }
-    if (mode === "udf-output" && view.output !== value) {
+    if (mode === "document-output" && view.output !== value) {
       view.output = value;
       discardResult(view);
     }

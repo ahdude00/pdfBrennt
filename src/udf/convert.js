@@ -5,8 +5,7 @@ import {
   closePath, fill, setDashPattern, setFillingColor, setFillingRgbColor, setFontAndSize, setLineCap, setLineJoin, setLineWidth, setStrokingRgbColor, setTextMatrix, showText, stroke,
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { udfFontFamilyKey } from "../udf-custom-fonts.js";
-import { defaultUdfFontFamily, udfFontPresets } from "../udf-font-presets.js";
+import { defaultUdfFontFamily, udfFontFamilyKey, udfFontPresets } from "../udf-font-presets.js";
 import { fail, parseUdf } from "./document.js";
 import { layoutDocument } from "./layout.js";
 import { hasJavaMetrics, measureFont } from "./metrics.js";
