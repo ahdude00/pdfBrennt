@@ -18,7 +18,10 @@ function decode(value, fail) {
 const namePattern = /[A-Za-z_][\w.:-]*/y;
 const attributePattern = /\s+([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')/y;
 
-export function parseXml(source, fail) {
+export function parseXml(input, fail) {
+  // XML readers pass every line ending on as one line feed. UYAP Editör counts its text
+  // offsets after that, so a file with Windows line endings has to be read the same way.
+  const source = input.replace(/\r\n?/gu, "\n");
   let index = 0;
   const root = { name: "#document", attributes: {}, children: [], text: "" };
   const stack = [root];
