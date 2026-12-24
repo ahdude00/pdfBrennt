@@ -1,10 +1,10 @@
-"""Writes src/word-fonts/PDFBrenntYedek-Regular.ttf.
+"""Writes src/office-fonts/PDFBrenntYedek-Regular.ttf.
 
 None of the bundled text fonts has ₺, ☐ or ✓. This font holds such characters, cut out of
 Noto Sans, Noto Sans Symbols 2 and Noto Sans Math (SIL Open Font License 1.1, see
 public/licenses/noto-OFL.txt). Needs fonttools.
 
-    python tools/word/make_fallback_font.py NotoSans-Regular.ttf NotoSansSymbols2-Regular.ttf NotoSansMath-Regular.ttf
+    python tools/office/make_fallback_font.py NotoSans-Regular.ttf NotoSansSymbols2-Regular.ttf NotoSansMath-Regular.ttf
 """
 import sys
 import tempfile
@@ -13,7 +13,7 @@ from pathlib import Path
 from fontTools import merge, subset
 from fontTools.ttLib import TTFont
 
-OUTPUT = Path(__file__).parents[2] / "src/word-fonts/PDFBrenntYedek-Regular.ttf"
+OUTPUT = Path(__file__).parents[2] / "src/office-fonts/PDFBrenntYedek-Regular.ttf"
 DROPPED = ["GSUB", "GPOS", "GDEF", "STAT", "DSIG", "MATH", "gasp", "vhea", "vmtx", "VORG"]
 
 

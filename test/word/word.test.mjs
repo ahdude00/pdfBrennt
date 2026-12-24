@@ -1,12 +1,13 @@
-// Converts the documents of cases/ (written by tools/word/make_cases.py) and compares where
+// Converts the documents of cases/ (written by tools/office/make_word_cases.py) and compares where
 // lines and pages break with LibreOffice's own export of the same files (reference.json,
-// written by tools/word/reference.py).
+// written by tools/office/word_reference.py).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { convertWord, inspectWord, WordError } from "../../src/word/convert.js";
-import { fallbackFamily, standInFor } from "../../src/word/fonts.js";
+import { convertWord, inspectWord } from "../../src/word/convert.js";
+import { fallbackFamily, standInFor } from "../../src/office/fonts.js";
+import { OfficeError } from "../../src/office/shared.js";
 
 const read = path => new Uint8Array(readFileSync(new URL(path, import.meta.url)));
 const reference = JSON.parse(readFileSync(new URL("reference.json", import.meta.url), "utf8"));
@@ -19,7 +20,7 @@ const asked = [];
 async function loadFont(family, face) {
   asked.push(`${family} ${face}`);
   const name = family === fallbackFamily ? "PDFBrenntYedek" : family.replaceAll(" ", "");
-  const folder = /Sans|Serif/u.test(name) ? "udf-fonts" : "word-fonts";
+  const folder = /Sans|Serif/u.test(name) ? "udf-fonts" : "office-fonts";
   return read(`../../src/${folder}/${name}-${face[0].toUpperCase()}${face.slice(1)}.ttf`);
 }
 
@@ -94,6 +95,6 @@ test("fonts without a twin are reported as approximate", () => {
 });
 
 test("a file that is not a Word document is refused", () => {
-  assert.throws(() => inspectWord(new TextEncoder().encode("metin")), WordError);
-  assert.throws(() => inspectWord(new Uint8Array()), WordError);
+  assert.throws(() => inspectWord(new TextEncoder().encode("metin")), OfficeError);
+  assert.throws(() => inspectWord(new Uint8Array()), OfficeError);
 });

@@ -1,6 +1,6 @@
 """Writes the Word documents in test/word/cases. Needs python-docx and Pillow.
 
-    python tools/word/make_cases.py
+    python tools/office/make_word_cases.py
 """
 import tempfile
 from pathlib import Path

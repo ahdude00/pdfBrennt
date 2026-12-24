@@ -21,6 +21,8 @@ const state = {
     // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
     udf: { files: [], output: "separate", fonts: new Map(), defaultFontFamily: defaultUdfFontFamily },
     word: { files: [], output: "separate", fonts: new Map() },
+    // layout: how sheets go on pages. numbers: "tr" writes 1.234,56, "en" 1,234.56.
+    excel: { files: [], output: "separate", fonts: new Map(), layout: "original", numbers: "tr" },
   },
 };
 resetPageEdits(state.edit);
@@ -45,9 +47,18 @@ function toolView(key) {
   return key === "convert" ? state.convert[state.convert.kind] ?? state.convert : state[key];
 }
 
-// The views whose files each become a PDF of their own: UDF and Word documents.
+const officeFormats = {
+  word: { pattern: /\.docx$/i, others: /\.(doc|docm|dotx|rtf|odt)$/i, format: "DOCX", extension: ".docx", program: "Word’de", inspect: "inspectWord", convert: "wordToPdf" },
+  excel: { pattern: /\.xlsx$/i, others: /\.(xls|xlsm|xlsb|xltx|csv|ods)$/i, format: "XLSX", extension: ".xlsx", program: "Excel’de", inspect: "inspectExcel", convert: "excelToPdf" },
+};
+
+function officeKind(view) {
+  return Object.keys(officeFormats).find(kind => view === state.convert[kind]);
+}
+
+// The views whose files each become a PDF of their own: UDF, Word and Excel documents.
 function holdsDocuments(view) {
-  return view === state.convert.udf || view === state.convert.word;
+  return view === state.convert.udf || Boolean(officeKind(view));
 }
 
 function updateCatalog() {
@@ -207,9 +218,9 @@ function render() {
     const fontDefault = app.querySelector("#udf-font-default");
     if (fontDefault) fontDefault.disabled = Boolean(busy || loading);
   }
-  if (key === "convert" && view.kind === "word") {
-    const { files, busy, loading } = view.word;
-    app.querySelector("#word-action").disabled = Boolean(busy || loading || !files.length);
+  if (key === "convert" && officeFormats[view.kind]) {
+    const { files, busy, loading } = view[view.kind];
+    app.querySelector(`#${view.kind}-action`).disabled = Boolean(busy || loading || !files.length);
   }
   const canvas = app.querySelector("#result-canvas");
   if (canvas) void paintResult(toolView(key).result, canvas, app.querySelector("#preview-message"), signal);
@@ -251,7 +262,7 @@ function discardResult(view) {
 
 function fileFormat(file, key) {
   if (key === "udf") return /\.udf$/i.test(file.name) ? "UDF" : "";
-  if (key === "word") return /\.docx$/i.test(file.name) ? "DOCX" : "";
+  if (officeFormats[key]) return officeFormats[key].pattern.test(file.name) ? officeFormats[key].format : "";
   if (key !== "convert") return /\.pdf$/i.test(file.name) || file.type === "application/pdf" ? "PDF" : "";
   if (/\.png$/i.test(file.name) || file.type === "image/png") return "PNG";
   if (/\.jpe?g$/i.test(file.name) || file.type === "image/jpeg") return "JPEG";
@@ -269,9 +280,10 @@ async function loadFiles(key, files) {
   const view = toolView(key);
   if (!files.length || view.loading || view.busy) return;
   const udf = view === state.convert.udf;
-  const word = view === state.convert.word;
+  const kind = officeKind(view);
+  const office = officeFormats[kind];
   const single = key === "split" || key === "edit" || key === "raster";
-  if (udf || word) discardResult(view);
+  if (udf || office) discardResult(view);
   view.loading = true;
   view.problem = "";
   renderActive(key);
@@ -279,19 +291,19 @@ async function loadFiles(key, files) {
   const sources = single ? files.slice(0, 1) : files;
   try {
     for (const file of sources) {
-      const format = fileFormat(file, udf ? "udf" : word ? "word" : key);
+      const format = fileFormat(file, udf ? "udf" : kind ?? key);
       try {
         if (!format) {
-          if (word && /\.(doc|rtf|odt)$/i.test(file.name)) throw new Error("Bu biçim desteklenmiyor. Belgeyi Word’de .docx olarak kaydedip yeniden seçin.");
-          const supported = udf ? "UDF" : word ? "DOCX" : key === "convert" ? "PNG, JPEG veya TIFF" : "PDF";
+          if (office?.others.test(file.name)) throw new Error(`Bu biçim desteklenmiyor. Dosyayı ${office.program} ${office.extension} olarak kaydedip yeniden seçin.`);
+          const supported = udf ? "UDF" : office ? office.format : key === "convert" ? "PNG, JPEG veya TIFF" : "PDF";
           throw new Error(`${supported} dosyası seçin.`);
         }
         if (!file.size) throw new Error("Dosya boş.");
         const attachment = { id: ++nextFileId, name: file.name, file, format };
         if (key === "convert") {
           attachment.kind = fileSizeLabel(file.size);
-          if ((udf || word) && view.files.length >= maxDocuments) throw new Error(`En fazla ${maxDocuments} belge birlikte dönüştürülebilir.`);
-          if (word) await runPdfOperation("inspectWord", file);
+          if ((udf || office) && view.files.length >= maxDocuments) throw new Error(`En fazla ${maxDocuments} belge birlikte dönüştürülebilir.`);
+          if (office) await runPdfOperation(office.inspect, file);
           else if (udf) {
             if (!file.size || file.size > bridgeFileSizeLimit) throw new Error("16 MB veya daha küçük, geçerli bir UDF seçin.");
             try {
@@ -381,8 +393,8 @@ async function addDocumentFonts(files) {
   try {
     const { loadUdfCustomFonts } = await import("./udf-custom-fonts.js");
     const added = await loadUdfCustomFonts(files);
-    const whole = view === state.convert.word && [...added.values()].flatMap(({ faces }) => Object.values(faces)).find(({ subset }) => !subset);
-    if (whole) throw new Error(`“${whole.fileName}” PDF’ye yalnızca bütün olarak gömülebilir. Word dönüşümü bu yazı tipini kullanamaz.`);
+    const whole = officeKind(view) && [...added.values()].flatMap(({ faces }) => Object.values(faces)).find(({ subset }) => !subset);
+    if (whole) throw new Error(`“${whole.fileName}” PDF’ye yalnızca bütün olarak gömülebilir. Office dönüşümü bu yazı tipini kullanamaz.`);
     for (const [key, { family, faces }] of added) {
       view.fonts.set(key, { family, faces: { ...view.fonts.get(key)?.faces, ...faces } });
     }
@@ -456,7 +468,7 @@ async function convertDocuments({ files, merged, convert }, progress) {
   const used = new Set();
   const entries = {};
   for (const { bytes, name } of outputs) {
-    const base = outputName(name.replace(/\.(udf|docx)$/i, ""), "pdf", "belge").replace(/\.pdf$/i, "");
+    const base = outputName(name.replace(/\.(udf|docx|xlsx)$/i, ""), "pdf", "belge").replace(/\.pdf$/i, "");
     let entry = `${base}.pdf`;
     for (let copy = 2; used.has(entry.toLowerCase()); copy++) entry = `${base} (${copy}).pdf`;
     used.add(entry.toLowerCase());
@@ -511,9 +523,11 @@ function actionRequest(key, view, bridge = false) {
     const several = view.files.length > 1;
     const merged = several && view.output === "merged";
     const name = several
-      ? outputName(udf ? "uyap-belgeleri" : "word-belgeleri", merged ? "pdf" : "zip", "belgeler")
-      : outputName(view.files[0].name.replace(/\.(udf|docx)$/i, ""), "pdf", "belge");
-    const convert = udf ? file => convertUdf(file, { bridge, fonts, family }) : file => runPdfOperation("wordToPdf", file, fonts);
+      ? outputName(udf ? "uyap-belgeleri" : `${officeKind(view)}-belgeleri`, merged ? "pdf" : "zip", "belgeler")
+      : outputName(view.files[0].name.replace(/\.(udf|docx|xlsx)$/i, ""), "pdf", "belge");
+    const { layout, numbers } = view;
+    const convert = udf ? file => convertUdf(file, { bridge, fonts, family })
+      : file => runPdfOperation(officeFormats[officeKind(view)].convert, file, fonts, { layout, numbers });
     return { operation: "documents", args: [{ files: [...view.files], merged, convert }], name };
   }
   if (key === "convert" && view.files.length) {
@@ -680,6 +694,11 @@ app.addEventListener("change", ({ target }) => {
   if (target.id === "image-size") {
     state.convert.size = target.value;
     discardResult(state.convert);
+  }
+  if (target.id === "excel-layout" || target.id === "excel-numbers") {
+    const view = state.convert.excel;
+    view[target.id === "excel-layout" ? "layout" : "numbers"] = target.value;
+    discardResult(view);
   }
   if (target.id === "image-format" || target.id === "image-dpi") {
     const view = state.raster;

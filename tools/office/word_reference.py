@@ -2,7 +2,7 @@
 
 Needs LibreOffice (soffice) with the Carlito, Caladea and Liberation fonts, and pymupdf.
 
-    python tools/word/reference.py
+    python tools/office/word_reference.py
 """
 import json
 import subprocess

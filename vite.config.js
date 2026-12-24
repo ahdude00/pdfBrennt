@@ -1,14 +1,18 @@
 import { defineConfig } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
+import { reamkitNumbers } from "./tools/office/reamkit.mjs";
 
 export default defineConfig({
   base: "./",
-  // The TIFF decoder and the Word engine are only reached through dynamic imports in the worker.
-  // Pre-bundle them so the dev server does not reload the page the first time they are used.
-  optimizeDeps: { include: ["utif", "reamkit"] },
-  // Lets the worker load the Word engine separately, when it is needed.
-  worker: { format: "es" },
+  // The TIFF decoder is only reached through a dynamic import in the worker. Pre-bundle it so the
+  // dev server does not reload the page the first time a TIFF is opened. reamkit is not bundled
+  // beforehand, because one of its modules is replaced.
+  optimizeDeps: { include: ["utif", "reamkit > fast-xml-parser"], exclude: ["reamkit"] },
+  // Lets the worker load the Office engine separately, when it is needed.
+  worker: { format: "es", plugins: () => [reamkitNumbers()] },
   plugins: [
+    // The dev server uses these plugins for the worker’s modules too.
+    { ...reamkitNumbers(), apply: "serve" },
     viteStaticCopy({
       targets: [
         {
