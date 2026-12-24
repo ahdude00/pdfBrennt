@@ -64,7 +64,8 @@ public final class PdfBrenntKopru {
   static final String VERSION = "1";
   static final int DEFAULT_PORT = 47815;
   static final int MAX_BYTES = 16 * 1024 * 1024;
-  static final long TIMEOUT_SECONDS = 120;
+  // The property lets the tests wait less.
+  static final long TIMEOUT_SECONDS = Long.getLong("pdfbrennt.timeoutSeconds", 120);
   static final String TRAY_CLASS = "tr.com.havelsan.uyap.system.editor.utils.tray.TrayUtils";
   static final String TRAY_ENTRY = TRAY_CLASS.replace('.', '/') + ".class";
   // The usual name of the jar that holds TrayUtils. Some installations name it
@@ -93,11 +94,7 @@ public final class PdfBrenntKopru {
   static Method udfToPdf;
   static ClassLoader uyapLoader;
   static final AtomicInteger converted = new AtomicInteger();
-  static final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
-    Thread thread = new Thread(runnable, "uyap-donusum");
-    thread.setDaemon(true);
-    return thread;
-  });
+  static ExecutorService worker = newWorker();
   static JLabel countLabel;
   // The folders the bridge looked in, shown when UYAP Editör is not found.
   static final Set<String> searched = new LinkedHashSet<String>();
@@ -659,7 +656,17 @@ public final class PdfBrenntKopru {
     }
   }
 
-  static byte[] convert(final byte[] udf) throws Exception {
+  static ExecutorService newWorker() {
+    return Executors.newSingleThreadExecutor(runnable -> {
+      Thread thread = new Thread(runnable, "uyap-donusum");
+      thread.setDaemon(true);
+      return thread;
+    });
+  }
+
+  // One document at a time: a second request waits here, so that its time limit starts
+  // with its own conversion.
+  static synchronized byte[] convert(final byte[] udf) throws Exception {
     Future<byte[]> task = worker.submit(() -> {
       Thread.currentThread().setContextClassLoader(uyapLoader);
       ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -675,7 +682,10 @@ public final class PdfBrenntKopru {
     try {
       return task.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
     } catch (TimeoutException error) {
-      task.cancel(true);
+      // UYAP Editör may ignore the interrupt and keep its thread. The next document gets a
+      // new one instead of waiting behind it.
+      worker.shutdownNow();
+      worker = newWorker();
       throw new Exception("UYAP Editör dönüşümü " + TIMEOUT_SECONDS + " saniyede bitiremedi.");
     }
   }

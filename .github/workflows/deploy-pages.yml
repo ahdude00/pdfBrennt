@@ -33,6 +33,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Run the tests
+        run: npm test
       - name: Build the UYAP bridge
         run: npm run bridge:build
       - run: npm run build

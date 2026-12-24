@@ -55,7 +55,7 @@ npm run build
 npm run preview
 ```
 
-Sayfa kopyalama ve TIFF testlerini `npm test` ile, UDF karşılaştırmasını `npm run udf:compare` ile çalıştırın.
+Testleri `npm test` ile, UDF karşılaştırmasını `npm run udf:compare` ile çalıştırın. UYAP köprüsünün testi için JDK gerekir; JDK yoksa bu test atlanır. İkisi de her pull request’te ve her yayından önce otomatik çalışır.
 
 ## GitHub Pages’e ücretsiz yayınlama
 
