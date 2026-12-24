@@ -3,6 +3,7 @@ import {
   AnnotationFlags, degrees, drawImage, EncryptedPDFError, PageSizes, PDFArray, PDFCheckBox, PDFDict, PDFDocument,
   PDFHexString, PDFName, PDFNumber, PDFRadioGroup, PDFRef, PDFStream, PDFString,
 } from "pdf-lib";
+import { hasInternalDestination, pageAnnotations, pageCopier } from "./pdf-page-copy.js";
 
 const pdfType = "application/pdf";
 const zipType = "application/zip";
@@ -54,12 +55,6 @@ function resolvePages(pages, document) {
   return pages.map(number => number - 1);
 }
 
-async function appendPages(output, source, indices) {
-  const pages = await output.copyPages(source, indices);
-  for (const page of pages) output.addPage(page);
-  return pages;
-}
-
 async function pdfResult(document, options = {}) {
   const bytes = await document.save({ updateFieldAppearances: false });
   return { bytes, mimeType: pdfType, pageCount: document.getPageCount(), fileCount: 1, ...options };
@@ -99,16 +94,6 @@ function hasDigitalSignature(document) {
   } catch {
     // Unreadable form metadata does not prevent page operations.
     return false;
-  }
-}
-
-function* pageAnnotations(pages) {
-  for (const page of pages) {
-    const entries = page.node.lookup(PDFName.of("Annots"));
-    if (!(entries instanceof PDFArray)) continue;
-    for (let index = entries.size() - 1; index >= 0; index--) {
-      yield { page, entries, index, annotation: entries.lookup(index) };
-    }
   }
 }
 
@@ -152,13 +137,6 @@ function checkWidgetAppearance(field, widget) {
     || !bounds.every(coordinate => Math.abs(coordinate) < 0.00001)) {
     throw new Error("The transformed widget appearance does not match its rectangle.");
   }
-}
-
-function hasInternalDestination(annotation) {
-  if (!(annotation instanceof PDFDict)) return false;
-  const action = annotation.lookup(PDFName.of("A"));
-  return annotation.has(PDFName.of("Dest"))
-    || (action instanceof PDFDict && action.lookup(PDFName.of("S")) === PDFName.of("GoTo"));
 }
 
 export async function inspectPdf(file) {
@@ -219,23 +197,14 @@ export async function editPdf(file, edits) {
     }
   }
 
-  // Local links can copy detached source pages into the result through their destinations.
-  for (const { entries, index, annotation } of pageAnnotations(selectedPages)) {
-    if (!(annotation instanceof PDFDict) || hasInternalDestination(annotation)) entries.remove(index);
-    else annotation.delete(PDFName.of("P"));
-  }
-
   const output = await PDFDocument.create();
-  const pages = await appendPages(output, source, indices);
+  const pages = await pageCopier(source)(output, indices);
   for (const [index, page] of pages.entries()) {
     const delta = edits[index].rotation % 360;
     if (delta === 0) continue;
     const current = page.getRotation().angle;
     const base = current % 90 === 0 ? current % 360 : 0;
     page.setRotation(degrees(((base + delta) % 360 + 360) % 360));
-  }
-  for (const { page, annotation } of pageAnnotations(pages)) {
-    annotation.set(PDFName.of("P"), page.ref);
   }
   return pdfResult(output);
 }
@@ -246,7 +215,7 @@ export async function mergePdfs(files) {
   const output = await PDFDocument.create();
   for (const { file, pages } of files) {
     const source = await loadPdf(file);
-    await appendPages(output, source, resolvePages(pages, source));
+    await pageCopier(source)(output, resolvePages(pages, source));
   }
   return pdfResult(output);
 }
@@ -256,9 +225,10 @@ export async function splitPdf(file, groups) {
 
   const source = await loadPdf(file);
   const indices = groups.map(pages => resolvePages(pages, source));
+  const copyPagesTo = pageCopier(source);
   if (indices.length === 1) {
     const output = await PDFDocument.create();
-    await appendPages(output, source, indices[0]);
+    await copyPagesTo(output, indices[0]);
     return pdfResult(output);
   }
 
@@ -267,7 +237,7 @@ export async function splitPdf(file, groups) {
   const padding = Math.max(2, String(indices.length).length);
   for (const [index, group] of indices.entries()) {
     const output = await PDFDocument.create();
-    await appendPages(output, source, group);
+    await copyPagesTo(output, group);
     const number = String(index + 1).padStart(padding, "0");
     entries[`bolum-${number}.pdf`] = await output.save({ updateFieldAppearances: false });
     pageCount += group.length;

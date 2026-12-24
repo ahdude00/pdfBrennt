@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test \"test/**/*.test.mjs\"",
     "udf:cases": "node tools/udf/cases.mjs",
     "udf:references": "node tools/udf/references.mjs",
     "udf:outlines": "node tools/udf/outlines.mjs",
