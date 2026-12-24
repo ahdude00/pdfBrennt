@@ -1,6 +1,7 @@
 import { zipSync } from "fflate";
 import { catalog, escapeHtml, home, icon, iconTile, renderCatalog } from "./ui.js";
 import { convertScreen, editScreen, imageScreen, imageSelectionSummary, mergeScreen, splitScreen, thumbnailSize } from "./screens.js";
+import { showAnnouncement } from "./announcement.js";
 import { formatRange, parseRange } from "./page-ranges.js";
 import { runPdfOperation } from "./pdf-client.js";
 import { applyPageEdit, hasPageEdits, moveEditedPage, resetPageEdits, toggleEditedPage } from "./page-editor.js";
@@ -900,3 +901,8 @@ window.addEventListener("hashchange", () => {
   if (location.hash !== "#app") navigate(true);
 });
 navigate();
+// The link itself changes the page. On the conversion page only the file type has to change.
+showAnnouncement(document.querySelector("#announcement"), ({ route: target, kind }) => {
+  if (kind && !toolView("convert").busy && !toolView("convert").loading) state.convert.kind = kind;
+  if (route === target) render();
+});

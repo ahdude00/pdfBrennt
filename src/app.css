@@ -1,4 +1,11 @@
 #privacy-label { gap: 6px; }
+.announcement { background: var(--orange-soft); border-bottom: 1px solid #f3d3c3; font-size: 14px; }
+.announcement-inner { display: flex; align-items: center; gap: 6px 14px; padding-block: 7px; }
+.announcement p { line-height: 1.45; }
+.announcement strong { margin-right: 6px; padding: 2px 7px; border-radius: 6px; background: var(--orange); color: var(--dark); font-size: 12px; }
+.announcement-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.announcement a { padding-block: 4px; color: var(--orange-ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.announcement .icon-button { flex: none; margin-left: auto; }
 .input-area { margin: 0; padding: 0; min-width: 0; border: 0; }
 .drop-zone { position: relative; cursor: pointer; }
 .drop-zone:focus-within { outline: 3px solid #bd571f; outline-offset: 3px; }
@@ -74,6 +81,8 @@
   .control, .hero-search input { font-size: 16px; }
   .page-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .result { margin-top: 12px; }
+  .announcement-inner { flex-wrap: wrap; position: relative; padding-right: 44px; }
+  .announcement .icon-button { position: absolute; top: 5px; right: 0; }
   .result-header .button { width: 100%; }
   .drop-zone small { line-height: 1.35; display: block; }
   .edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
