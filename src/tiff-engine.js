@@ -27,6 +27,61 @@ UTIF.JpegDecoder = function JpegDecoder() {
   return decoder;
 };
 
+// UTIF's LZW decoder widens its codes past 12 bits when a file fills the whole code table and
+// then reads garbage. This one follows libtiff. A table entry is the string of the previous code
+// plus one byte, which is a run of the output already written, so only its position is kept.
+let compressedEnd = 0;
+UTIF.decode._decodeLZW = function decodeLzw(data, offset, target, targetOffset) {
+  const starts = new Uint32Array(4096);
+  const lengths = new Uint32Array(4096);
+  let output = targetOffset;
+  let next = 258;
+  let width = 9;
+  let previousLength = 0;
+  let buffer = 0;
+  let buffered = 0;
+  for (let input = offset; output < target.length;) {
+    while (buffered < width) {
+      if (input >= compressedEnd) return;
+      buffer = ((buffer & 0xffff) << 8) | data[input];
+      input += 1;
+      buffered += 8;
+    }
+    buffered -= width;
+    const code = (buffer >>> buffered) & ((1 << width) - 1);
+    if (code === 257) return;
+    if (code === 256) {
+      next = 258;
+      width = 9;
+      previousLength = 0;
+      continue;
+    }
+    if (previousLength && next < 4096) {
+      starts[next] = output - previousLength;
+      lengths[next] = previousLength + 1;
+      next += 1;
+    }
+    if (code >= next) throw new TiffError("Geçersiz LZW kodu.");
+    const length = code < 256 ? 1 : lengths[code];
+    if (code < 256) target[output] = code;
+    // Byte by byte: a new entry may end with the byte that this copy writes first.
+    else for (let index = 0; index < length; index += 1) target[output + index] = target[starts[code] + index];
+    output += length;
+    previousLength = length;
+    // Codes grow one entry early, up to 12 bits.
+    if (next + 1 >= 1 << width && width < 12) width += 1;
+  }
+};
+
+// UTIF decodes a tile with the width and height of the whole page, which breaks fax rows, 16-bit
+// samples and the horizontal predictor. Give it the size of the tile.
+const decompress = UTIF.decode._decompress;
+UTIF.decode._decompress = function decompressPart(image, directories, data, offset, length, ...rest) {
+  compressedEnd = length > 0 ? Math.min(data.length, offset + length) : data.length;
+  const part = image.t322 ? { ...image, width: image.t322[0], height: image.t323[0], t278: image.t323 } : image;
+  return decompress(part, directories, data, offset, length, ...rest);
+};
+
 const invalid = () => new TiffError("TIFF yapısı bozuk.");
 
 function directoryCount(bytes) {
@@ -215,6 +270,8 @@ export function embedTiffPage(document, tiff, index) {
   let rgba;
   try {
     jpegFromYCbCr = photometric === 6;
+    // UTIF guesses from the first fax row whether rows are coded in two dimensions. T4Options says it.
+    UTIF.decode._decodeG3.allow2D = (tag(directory, 292, [0])[0] & 1) === 1;
     UTIF.decodeImage(tiff.buffer, directory, tiff.directories);
     rgba = UTIF.toRGBA8(directory);
   } catch (error) {

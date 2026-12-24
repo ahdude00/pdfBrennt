@@ -37,7 +37,7 @@ Office dönüşümü geliştirme planında yer alır. Belgeleri [LibreOffice](ht
 
 UDF dönüştürücünün ilk sürümü egPDF’den uyarlanmıştı. [egPDF lisansı](public/licenses/egpdf-MIT.txt) · [Liberation yazı tipleri lisansı](public/licenses/liberation-OFL.txt)
 
-Parola korumalı PDF’lerin kilidini önce kaynak uygulamada açın. Birleştirme ve ayırma sayfa içeriğini kopyalar. Etkileşimli formlar ve yer imleri çıktı dosyasına aktarılmayabilir. Dijital imzaları doğrulamak için özgün belgeyi saklayın. 16 bit PNG ve TIFF renk derinliği PDF’de 8 bite düşer. Animasyonlu PNG’nin varsayılan karesi PDF’ye eklenir. CMYK TIFF’ler RGB’ye çevrilir. TIFF’lerdeki küçük önizleme kopyaları atlanır. BigTIFF, JPEG 2000 sıkıştırmalı, düzlemsel (planar) kanal düzenli ve kayan noktalı TIFF’ler desteklenmez; uygulama bunları nedenini belirterek reddeder. Bir TIFF sayfası en çok 100 megapiksel olabilir. Uygulama bu durumları dönüşüm sonucunda bildirir.
+Parola korumalı PDF’lerin kilidini önce kaynak uygulamada açın. Birleştirme ve ayırma yalnızca seçilen sayfaların içeriğini kopyalar; seçilmeyen sayfalar çıktıda gizli olarak da kalmaz. Etkileşimli formlar ve yer imleri çıktı dosyasına aktarılmayabilir. Belge içi bağlantılar kaynak dosyada kalır. Dijital imzaları doğrulamak için özgün belgeyi saklayın. 16 bit PNG ve TIFF renk derinliği PDF’de 8 bite düşer. Animasyonlu PNG’nin varsayılan karesi PDF’ye eklenir. CMYK TIFF’ler RGB’ye çevrilir. TIFF’lerdeki küçük önizleme kopyaları atlanır. BigTIFF, JPEG 2000 sıkıştırmalı, düzlemsel (planar) kanal düzenli ve kayan noktalı TIFF’ler desteklenmez; uygulama bunları nedenini belirterek reddeder. Bir TIFF sayfası en çok 100 megapiksel olabilir. Uygulama bu durumları dönüşüm sonucunda bildirir.
 
 ## Bilgisayarda çalıştırma
 
@@ -54,6 +54,8 @@ Yayın çıktısını oluşturup bilgisayarda incelemek için aşağıdaki komut
 npm run build
 npm run preview
 ```
+
+Sayfa kopyalama ve TIFF testlerini `npm test` ile, UDF karşılaştırmasını `npm run udf:compare` ile çalıştırın.
 
 ## GitHub Pages’e ücretsiz yayınlama
 
