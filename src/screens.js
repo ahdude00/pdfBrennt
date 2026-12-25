@@ -457,6 +457,34 @@ export function imageScreen(view) {
     </div>${resultPanel(view.result, "görsel")}`;
 }
 
+export function ocrScreen(view) {
+  const { file } = view;
+  const source = `${uploadZone("ocr-input", file ? "Başka PDF seç" : "Taranmış PDF seç", "Bir PDF dosyası seçin ya da buraya sürükleyin.", ".pdf,application/pdf")}
+    ${file ? `<div class="file-row row-top">${fileDetails(file)}</div>` : ""}`;
+  return `${toolHeader("ocr", "Taranmış sayfalardaki yazıları okuyup PDF’ye görünmez metin olarak ekleyin. Sayfaların görünümü değişmez.")}
+    <div class="workspace">
+      <section class="panel" aria-labelledby="ocr-heading">
+        <div class="panel-title">
+          <div><h2 id="ocr-heading">Taranmış PDF</h2><p class="panel-lead">Yan veya eğik taranmış sayfalar kendiliğinden düzeltilerek okunur. Metin içeren sayfalara dokunulmaz.</p></div>
+          ${file ? `<button type="button" class="text-button" data-clear ${view.loading || view.busy ? "disabled" : ""}>Dosyayı kaldır</button>` : ""}
+        </div>
+        ${progressOrFiles(view, source)}
+      </section>
+      <aside class="panel summary" aria-labelledby="ocr-summary">
+        <h2 id="ocr-summary">Metin tanıma</h2>
+        <dl>
+          <div><dt>Belge</dt><dd>${file ? `${file.pages} sayfa` : "—"}</dd></div>
+          <div><dt>Dil</dt><dd>Türkçe</dd></div>
+        </dl>
+        ${file?.hasDigitalSignature ? signatureNote() : ""}
+        ${actionButton("ocr", "Aranabilir yap", view, !file)}
+        ${view.stop ? '<button class="button secondary ocr-stop" type="button" data-stop>Durdur</button>' : ""}
+        <p class="context-note">${icon("info", 15)}<span>Sayfa başına birkaç saniye sürer. İlk kullanımda yaklaşık 6 MB tanıma dosyası iner. El yazısı güvenilir okunmaz.</span></p>
+        ${privacyNote()}
+      </aside>
+    </div>${resultPanel(view.result)}`;
+}
+
 function editCommand(command, label, disabled, glyph) {
   return `<button type="button" class="mode-button edit-command" data-edit-command="${command}" ${disabled ? "disabled" : ""}>
     ${glyph ? icon(glyph, 15) : ""}${label}</button>`;

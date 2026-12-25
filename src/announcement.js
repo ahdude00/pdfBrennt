@@ -3,12 +3,11 @@
 import { escapeHtml, icon } from "./ui.js";
 
 export const news = {
-  id: "2026-12-office",
-  text: "Word, Excel ve PowerPoint dosyalarınızı artık PDF’ye dönüştürebilirsiniz.",
+  id: "2026-12-ocr",
+  text: "Taranmış PDF’lerde arama yapın, Office dosyalarını PDF’ye dönüştürün.",
   links: [
-    { label: "Word", route: "donustur", kind: "word" },
-    { label: "Excel", route: "donustur", kind: "excel" },
-    { label: "PowerPoint", route: "donustur", kind: "powerpoint" },
+    { label: "Metin tanıma", route: "ocr" },
+    { label: "Office’ten PDF’ye", route: "donustur", kind: "word" },
   ],
 };
 const storageKey = "pdfbrennt-duyuru";

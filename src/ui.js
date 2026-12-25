@@ -34,7 +34,7 @@ export const catalog = [
   { id: "gorsel", label: "PDF’den Görsel Al", icon: "picture", color: "blue", group: "Dönüştür", detail: "PDF sayfalarını PNG veya JPEG olarak dışa aktarın.", keywords: "jpg resim görsel dpi" },
   { id: "filigran", label: "Filigran Ekle", icon: "watermark", color: "violet", group: "Düzenle", detail: "Sayfaların üzerine metin veya görsel filigran ekleyin.", plan: "Filigranın konumunu ve saydamlığını ayarlayın, uygulanacağı sayfaları seçin." },
   { id: "numara", label: "Sayfa Numaralandır", icon: "numbers", color: "amber", group: "Düzenle", detail: "Sayfa numaralarının yerini ve başlangıcını belirleyin.", plan: "Numaranın yerini, başlangıç değerini ve sayfa aralığını seçin. Yerleşimi önizlemede kontrol edin." },
-  { id: "ocr", label: "Metin Tanıma (OCR)", icon: "ocr", color: "rose", group: "Dönüştür", detail: "Taranmış PDF’lere aranabilir metin katmanı ekleyin.", plan: "Tarama dilini ve sayfaları seçin, tanınan metni ve çıktıdaki sayfaları kontrol edin." },
+  { id: "ocr", label: "Metin Tanıma (OCR)", icon: "ocr", color: "rose", group: "Dönüştür", detail: "Taranmış PDF’lerde Ctrl+F ile arama yapın, metin seçip kopyalayın.", keywords: "tarama taranmış arama ara ctrl f metin katmanı yazı oku" },
   { id: "sifrele", label: "PDF Şifrele", icon: "lock", color: "slate", group: "Güvenlik", detail: "PDF’yi açmak için bir parola belirleyin.", plan: "Açma parolasını belirleyin ve doğrulayın. Şifreli bir kopya oluşturun." },
 ];
 
