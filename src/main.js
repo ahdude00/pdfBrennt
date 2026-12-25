@@ -1,6 +1,6 @@
 import { zipSync } from "fflate";
 import { catalog, escapeHtml, home, icon, iconTile, renderCatalog } from "./ui.js";
-import { convertScreen, editScreen, imageScreen, imageSelectionSummary, mergeScreen, splitScreen, thumbnailSize } from "./screens.js";
+import { convertScreen, editScreen, imageScreen, imageSelectionSummary, mergeScreen, ocrScreen, splitScreen, thumbnailSize } from "./screens.js";
 import { showAnnouncement } from "./announcement.js";
 import { formatRange, parseRange } from "./page-ranges.js";
 import { runPdfOperation } from "./pdf-client.js";
@@ -16,6 +16,7 @@ const state = {
   split: { file: null, mode: "extract", range: "", thumbOffset: 0 },
   edit: { file: null },
   raster: { file: null, mode: "all", range: "", thumbOffset: 0, format: "png", dpi: 150 },
+  ocr: { file: null },
   convert: {
     files: [], kind: "image", size: "original",
     // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
@@ -35,6 +36,7 @@ const routes = {
   sayfalar: { key: "edit", screen: editScreen },
   donustur: { key: "convert", screen: convertScreen },
   gorsel: { key: "raster", screen: imageScreen },
+  ocr: { key: "ocr", screen: ocrScreen },
 };
 let route;
 let nextFileId = 0;
@@ -284,7 +286,7 @@ async function loadFiles(key, files) {
   const udf = view === state.convert.udf;
   const kind = officeKind(view);
   const office = officeFormats[kind];
-  const single = key === "split" || key === "edit" || key === "raster";
+  const single = key === "split" || key === "edit" || key === "raster" || key === "ocr";
   if (udf || office) discardResult(view);
   view.loading = true;
   view.problem = "";
@@ -505,6 +507,11 @@ function actionRequest(key, view, bridge = false) {
     const name = view.file.name.replace(/\.pdf$/i, "") + "-ayrilmis";
     return { operation: "splitPdf", args: [view.file.file, pages], name: outputName(name, pages.length > 1 ? "zip" : "pdf", "ayrilmis-belge") };
   }
+  if (key === "ocr") {
+    if (!view.file) return null;
+    const name = view.file.name.replace(/\.pdf$/i, "") + "-aranabilir";
+    return { operation: "ocr", args: [view.file.file], name: outputName(name, "pdf", "aranabilir-belge") };
+  }
   if (key === "raster") {
     const { count, pages } = rasterSelection(view);
     if (!count) return null;
@@ -552,6 +559,11 @@ async function processFiles(key, { bridge = false } = {}) {
     let result;
     if (request.operation === "documents") {
       result = await convertDocuments(...request.args, (done, total, message) => showProgress(key, view, message ?? (total > 1 ? `${done} / ${total} belge` : "")));
+    } else if (request.operation === "ocr") {
+      const { recognizePdf } = await import("./ocr/recognize.js");
+      view.stop = new AbortController();
+      renderActive(key);
+      result = await recognizePdf(...request.args, { progress: text => showProgress(key, view, text), signal: view.stop.signal });
     } else if (request.operation === "pdfToImages") {
       const { pdfToImages } = await import("./pdf-images.js");
       result = await pdfToImages(...request.args, (done, total) => showProgress(key, view, `${done} / ${total} sayfa`));
@@ -565,6 +577,7 @@ async function processFiles(key, { bridge = false } = {}) {
     view.problem = error.message || "Dosya hazırlanamadı. Yeniden deneyin.";
   } finally {
     view.busy = false;
+    view.stop = null;
     view.progress = "";
     renderActive(key);
   }
@@ -781,6 +794,10 @@ app.addEventListener("click", event => {
   }
   if (button.hasAttribute("data-operation")) void processFiles(key);
   if (button.hasAttribute("data-bridge")) void processFiles(key, { bridge: true });
+  if (button.hasAttribute("data-stop")) {
+    view.stop?.abort();
+    button.disabled = true;
+  }
   if (button.hasAttribute("data-clear")) clearFiles(view);
   if (button.hasAttribute("data-clear-fonts") && holdsDocuments(view)) {
     view.fonts.clear();

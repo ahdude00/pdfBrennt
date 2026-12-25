@@ -3,6 +3,8 @@ import { editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf } fr
 // The Office engine is large, so it loads with the first Office document.
 const officeEngine = () => import("./office/engine.js");
 const operations = {
+  prepareTextLayer: async () => (await import("./ocr/engine.js")).prepareTextLayer(),
+  addTextLayer: async (...args) => (await import("./ocr/engine.js")).addTextLayer(...args),
   editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf,
   ...Object.fromEntries(["inspectWord", "wordToPdf", "inspectExcel", "excelToPdf", "inspectPowerPoint", "powerPointToPdf"]
     .map(name => [name, async (...args) => (await officeEngine())[name](...args)])),

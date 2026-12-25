@@ -75,13 +75,19 @@ PowerPoint de `reamkit` ile dönüştürülür. Kütüphane slayt numarasını k
 
 `test/powerpoint` altındaki dört sunumun metni ve slayt boyutları LibreOffice çıktısıyla karşılaştırılır. Sunumları `tools/office/make_powerpoint_cases.py` üretir. Tema gölgeleri çizilmez. PowerPoint’in kendi PDF çıktısıyla karşılaştırma bekliyor.
 
+### Metin tanıma (OCR) — uygulandı
+
+Tesseract ve PP-OCRv6, dokuz farklı kalitede 27 sentetik Türkçe tarama üzerinde karşılaştırıldı (Aralık 2026). Yan duran sayfalar dışında `Ctrl + F` ile bulunan kelimelerin ortalaması Tesseract’ta %97,0, PP-OCRv6 medium’da %94,9, small’da %93,1 çıktı. PP-OCRv6 harf şekillerini iyi okuyor ama `ı/i` ve `İ/I` harflerini karıştırıyor. Medium modeli 133 MB’tır ve ekran kartı olmadan sayfa başına yaklaşık bir dakika sürer. Bu yüzden Tesseract seçildi. PP-OCR’ın eğik ve yan sayfalardaki üstünlüğü eğim ve yön bulma ile kapatıldı (`src/ocr/geometry.js`).
+
+`src/ocr/recognize.js` sayfaları PDF.js ile çizer ve okutur, `src/ocr/text-layer.js` kelimeleri sayfaya çizilmeyen metin (`Tr 3`) olarak yazar. Gerçek taramalarla, fiziksel telefonda ve iOS Safari’de deneme bekliyor.
+
 ## Uygulama sırası
 
 1. **Tasarım prototipi.** Ana sayfa, dönüştürme, birleştirme ve ayırma akışlarını masaüstünde ve telefonda örnek dosyalarla gözden geçir.
 2. **İlk çalışan sürüm ve ücretsiz yayın.** PNG/JPEG → PDF, PDF Birleştir ve PDF Ayır. Önizleme, geçerli sayfa aralıkları, dokunmatik sıralama ve indirme davranışlarını iOS Safari, Android Chrome ve masaüstü tarayıcılarda doğrula. GitHub Actions ile GitHub Pages’e yayın akışını hazırla.
 3. **Office ve UDF doğrulaması.** Tarayıcıda çalışan dönüştürücü adaylarını referans belgelerle ve mobil cihazlarda dene. Kalite ve cihaz uyumluluğu doğrulanan biçimleri aç. Diğer biçimler için kaynak uygulamada PDF dışa aktarma yolunu göster.
 4. **PDF düzenleme.** Aşağıdaki planla sayfa düzenleyiciyi çıkar. Ardından sayfa içi düzenleme araçlarını ekle.
-5. **Diğer PDF araçları.** PDF’den PNG/JPEG alma uygulandı. Sıkıştırma, OCR ve parola ile PDF şifreleme sonraki araçlar arasında.
+5. **Diğer PDF araçları.** PDF’den PNG/JPEG alma uygulandı. Metin tanıma (OCR) uygulandı. Sıkıştırma ve parola ile PDF şifreleme sonraki araçlar arasında.
 
 ## PDF düzenleme uygulama planı
 
