@@ -7,7 +7,7 @@ Telefon ve bilgisayarda tarayıcıdan açılan bir PDF araç kutusu. Ana sayfada
 | Ekran | Akış |
 | --- | --- |
 | **Ana sayfa** | En üstte PDF Dönüştür, PDF Birleştir ve PDF Ayır. Devamında sıkıştırma, sayfa düzenleme, PDF’den görsel alma, filigran, sayfa numaralandırma, OCR ve şifreleme araçları. Masaüstünde kart ızgarası, telefonda dokunmaya uygun kartlar. |
-| **PDF Dönüştür** | PNG, JPEG veya TIFF seç → sayfa boyutunu belirle → PDF’yi önizle ve indir. UDF sekmesinde bir UYAP belgesi seç → PDF’yi önizle ve indir. Word ve Excel sekmelerinde DOCX veya XLSX dosyaları seç → PDF’yi önizle ve indir. PowerPoint için yerel PDF dışa aktarma seçeneği gösterilir. |
+| **PDF Dönüştür** | PNG, JPEG veya TIFF seç → sayfa boyutunu belirle → PDF’yi önizle ve indir. UDF sekmesinde bir UYAP belgesi seç → PDF’yi önizle ve indir. Word, Excel ve PowerPoint sekmelerinde DOCX, XLSX veya PPTX dosyaları seç → PDF’yi önizle ve indir. |
 | **PDF Birleştir** | En az iki PDF ekle → dosyaları sürükleyerek veya yukarı/aşağı düğmeleriyle sırala → her satırda **Tüm sayfalar** ya da **Sayfa aralığı** seç → toplam sayfa sayısını gör → birleştir. Örneğin `1-3, 7` dört sayfayı alır. Geçersiz aralık ilgili satırda gösterilir. |
 | **PDF Ayır** | Bir PDF aç → küçük resimlerden veya aralık alanından sayfaları seç → seçilenleri tek PDF’ye al, her aralıktan ayrı bir PDF üret veya her sayfayı ayrı çıkar. Birden fazla çıktı ZIP ile birlikte indirilebilir. |
 
@@ -55,7 +55,7 @@ Bağımsız tarayıcı motoru UDF 1.8 belgelerini kapsar. Kurallar, kullanıcın
 
 ### Office denemesi
 
-İki tarayıcı motoru, sentetik DOCX, PPTX ve XLSX belgelerini PDF’ye çevirdi. İki adayda da sekiz sayfanın metni, sayfa ölçüleri ve yönü masaüstü LibreOffice 26.8.3 ile eşleşti. Bir aday sekiz sayfada görüntü düzeyinde eşleşti. Diğeri yedi sayfada eşleşti ve bir Excel sayfasında küçük görüntü farkı vardı. Her iki motor da 1 GiB WebAssembly belleği ayırdı. Microsoft Office ve fiziksel telefon karşılaştırmaları bekliyor. PowerPoint bu nedenle **Yakında** olarak gösteriliyor. [Skitionek](https://github.com/Skitionek/serverless-office-converter) · [eze-paz v0.2.0](https://github.com/eze-paz/libreoffice-wasm/releases/tag/v0.2.0)
+İki tarayıcı motoru, sentetik DOCX, PPTX ve XLSX belgelerini PDF’ye çevirdi. İki adayda da sekiz sayfanın metni, sayfa ölçüleri ve yönü masaüstü LibreOffice 26.8.3 ile eşleşti. Bir aday sekiz sayfada görüntü düzeyinde eşleşti. Diğeri yedi sayfada eşleşti ve bir Excel sayfasında küçük görüntü farkı vardı. Her iki motor da 1 GiB WebAssembly belleği ayırdı. Microsoft Office ve fiziksel telefon karşılaştırmaları bekliyor. Bu motorlar yerine aşağıdaki çözüm kullanıldı. [Skitionek](https://github.com/Skitionek/serverless-office-converter) · [eze-paz v0.2.0](https://github.com/eze-paz/libreoffice-wasm/releases/tag/v0.2.0)
 
 ### Word (DOCX) — uygulandı
 
@@ -68,6 +68,12 @@ LibreOffice WebAssembly paketi yaklaşık 250 MB yer kaplar ve özel tarayıcı 
 Excel de `reamkit` ile dönüştürülür. Kütüphane sayı ve tarihleri yalnızca İngilizce yazdığı için derlemede `core/number-format.js` modülünün yerine `src/excel/number-format.js` geçer (`tools/office/reamkit.mjs`). Kütüphane güncellenip modül taşınırsa derleme hata verir. Kütüphanenin harf harf alt alta dizdiği dikey yazılar `src/excel/convert.js` içinde döndürülür.
 
 `test/excel` altındaki beş çalışma kitabının metni LibreOffice çıktısıyla karşılaştırılır; altıncısı mantıksal değerleri, hataları, dikey yazıyı ve sonucu kayıtlı olmayan formülü sınar. Dosyaları `tools/office/make_excel_cases.py` üretir. Excel’in kendi PDF çıktısıyla karşılaştırma bekliyor.
+
+### PowerPoint (PPTX) — uygulandı
+
+PowerPoint de `reamkit` ile dönüştürülür. Kütüphane slayt numarasını kayıtlı metinden okuduğu ve köprüleri renklendirmediği için `src/powerpoint/convert.js` ikisini dönüşümden önce slaytın XML’ine yazar.
+
+`test/powerpoint` altındaki dört sunumun metni ve slayt boyutları LibreOffice çıktısıyla karşılaştırılır. Sunumları `tools/office/make_powerpoint_cases.py` üretir. Tema gölgeleri çizilmez. PowerPoint’in kendi PDF çıktısıyla karşılaştırma bekliyor.
 
 ## Uygulama sırası
 

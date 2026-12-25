@@ -1,7 +1,8 @@
-// What Word and Excel conversion share: fonts, the fallback for missing characters, and the
+// What Word, Excel and PowerPoint conversion share: fonts, the fallback for missing characters, and the
 // warnings. reamkit lays the documents out; nothing is fetched from the network.
 import { NO_FONT, parseTtf, Ream, WrongPasswordError } from "reamkit";
 import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
+import { setNumberLocale } from "../excel/number-format.js";
 import { udfFontFamilyKey } from "../udf-font-presets.js";
 import { fallbackFamily, standInFor } from "./fonts.js";
 
@@ -150,7 +151,9 @@ async function describePdf(bytes) {
 }
 
 // Lays out reamkit's flow document and returns the PDF. The flow is changed on the way.
-export async function renderFlow(flow, readLosses, { fonts, loadFont, layoutProfile }) {
+export async function renderFlow(flow, readLosses, { fonts, loadFont, layoutProfile, numbers = "tr" }) {
+  // For the numbers in charts. The worker keeps the setting of the document before.
+  setNumberLocale(numbers);
   const reader = { id: "flow", sniff: () => true, read: () => ({ doc: flow, losses: readLosses }) };
   const document = Ream.parse(new Uint8Array(), { readers: [reader] });
   const { provider, faces, substituted } = fonts;
@@ -160,7 +163,7 @@ export async function renderFlow(flow, readLosses, { fonts, loadFont, layoutProf
     fontFetch: () => Promise.reject(new Error("Fonts are not downloaded.")),
   };
   let result = await document.convertWithReport("pdf", options);
-  if (result.losses.some(({ feature }) => feature === "text")) {
+  if (result.losses.some(({ feature, detail }) => feature === "text" && detail.includes("U+"))) {
     const fallback = parseTtf(await loadFont(fallbackFamily, "regular"));
     const parsed = [...faces].filter(([, name]) => name !== fallbackFamily).map(([font]) => parseTtf(font));
     if (useFallbackFont(document.flow, parsed, fallback)) result = await document.convertWithReport("pdf", options);

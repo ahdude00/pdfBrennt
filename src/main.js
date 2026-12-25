@@ -21,6 +21,7 @@ const state = {
     // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
     udf: { files: [], output: "separate", fonts: new Map(), defaultFontFamily: defaultUdfFontFamily },
     word: { files: [], output: "separate", fonts: new Map() },
+    powerpoint: { files: [], output: "separate", fonts: new Map() },
     // layout: how sheets go on pages. numbers: "tr" writes 1.234,56, "en" 1,234.56.
     excel: { files: [], output: "separate", fonts: new Map(), layout: "original", numbers: "tr" },
   },
@@ -50,13 +51,14 @@ function toolView(key) {
 const officeFormats = {
   word: { pattern: /\.docx$/i, others: /\.(doc|docm|dotx|rtf|odt)$/i, format: "DOCX", extension: ".docx", program: "Word’de", inspect: "inspectWord", convert: "wordToPdf" },
   excel: { pattern: /\.xlsx$/i, others: /\.(xls|xlsm|xlsb|xltx|csv|ods)$/i, format: "XLSX", extension: ".xlsx", program: "Excel’de", inspect: "inspectExcel", convert: "excelToPdf" },
+  powerpoint: { pattern: /\.pptx$/i, others: /\.(ppt|pps|ppsx|pptm|potx|odp)$/i, format: "PPTX", extension: ".pptx", program: "PowerPoint’te", inspect: "inspectPowerPoint", convert: "powerPointToPdf" },
 };
 
 function officeKind(view) {
   return Object.keys(officeFormats).find(kind => view === state.convert[kind]);
 }
 
-// The views whose files each become a PDF of their own: UDF, Word and Excel documents.
+// The views whose files each become a PDF of their own: UDF and Office documents.
 function holdsDocuments(view) {
   return view === state.convert.udf || Boolean(officeKind(view));
 }
@@ -468,7 +470,7 @@ async function convertDocuments({ files, merged, convert }, progress) {
   const used = new Set();
   const entries = {};
   for (const { bytes, name } of outputs) {
-    const base = outputName(name.replace(/\.(udf|docx|xlsx)$/i, ""), "pdf", "belge").replace(/\.pdf$/i, "");
+    const base = outputName(name.replace(/\.(udf|docx|xlsx|pptx)$/i, ""), "pdf", "belge").replace(/\.pdf$/i, "");
     let entry = `${base}.pdf`;
     for (let copy = 2; used.has(entry.toLowerCase()); copy++) entry = `${base} (${copy}).pdf`;
     used.add(entry.toLowerCase());
@@ -524,7 +526,7 @@ function actionRequest(key, view, bridge = false) {
     const merged = several && view.output === "merged";
     const name = several
       ? outputName(udf ? "uyap-belgeleri" : `${officeKind(view)}-belgeleri`, merged ? "pdf" : "zip", "belgeler")
-      : outputName(view.files[0].name.replace(/\.(udf|docx|xlsx)$/i, ""), "pdf", "belge");
+      : outputName(view.files[0].name.replace(/\.(udf|docx|xlsx|pptx)$/i, ""), "pdf", "belge");
     const { layout, numbers } = view;
     const convert = udf ? file => convertUdf(file, { bridge, fonts, family })
       : file => runPdfOperation(officeFormats[officeKind(view)].convert, file, fonts, { layout, numbers });

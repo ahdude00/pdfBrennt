@@ -31,7 +31,7 @@ function rowButton(action, file, name, glyph, disabled = false) {
 
 function sortableRow(file, index, view, rangeOptions = false) {
   const tag = file.format === "JPEG" ? "JPG" : file.format;
-  const color = rangeOptions ? "" : { UDF: "amber", DOCX: "blue", XLSX: "teal" }[file.format] ?? "teal";
+  const color = rangeOptions ? "" : { UDF: "amber", DOCX: "blue", XLSX: "teal", PPTX: "rose" }[file.format] ?? "teal";
   const range = rangeOptions ? `<div class="range-row">
     <label for="mode-${file.id}">Sayfalar</label>
     <select class="control" id="mode-${file.id}" data-merge-mode="${file.id}" aria-label="${e(file.name)} sayfa seçimi">
@@ -101,12 +101,6 @@ function modeButton(mode, value, label, current) {
   return `<button type="button" class="mode-button" data-mode="${mode}" data-value="${value}" aria-pressed="${current === value}">${label}</button>`;
 }
 
-function officeNote() {
-  return `<div class="notice udf-notice">${icon("info", 18)}<span><strong>PowerPoint · Yakında</strong><br>
-    Sunumları Office veya ücretsiz LibreOffice ile PDF olarak dışa aktarabilirsiniz.
-    <a href="https://help.libreoffice.org/latest/en-US/text/shared/01/ref_pdf_export.html" target="_blank" rel="noreferrer">LibreOffice yardımı</a></span></div>`;
-}
-
 const udfFaceLabels = { regular: "Normal", bold: "Kalın", italic: "İtalik", boldItalic: "Kalın italik" };
 
 // The font families and faces that all selected documents use, each family once.
@@ -130,8 +124,9 @@ function fontPicker(detail) {
 }
 
 const officeTypes = {
-  word: { label: "Word belgesi", format: "DOCX", accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
-  excel: { label: "Excel dosyası", format: "XLSX", accept: ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+  word: { label: "Word belgesi", from: "Word’den", format: "DOCX", accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  powerpoint: { label: "Sunum", from: "PowerPoint’ten", format: "PPTX", accept: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+  excel: { label: "Excel dosyası", from: "Excel’den", format: "XLSX", accept: ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
 };
 
 function excelSettings(view) {
@@ -284,6 +279,7 @@ export function convertScreen(view) {
       ${modeButton("convert", "image", "PNG / JPEG / TIFF", view.kind)}
       ${modeButton("convert", "word", "Word (DOCX)", view.kind)}
       ${modeButton("convert", "excel", "Excel (XLSX)", view.kind)}
+      ${modeButton("convert", "powerpoint", "PowerPoint (PPTX)", view.kind)}
       ${modeButton("convert", "udf", "UYAP (UDF)", view.kind)}
     </div>
     ${image ? `
@@ -297,12 +293,12 @@ export function convertScreen(view) {
       ` : `
         ${uploadZone(`${view.kind}-input`, `${office.label} ${active.files.length ? "ekle" : "seç"}`, `Bir veya daha fazla ${office.format} seçin ya da buraya sürükleyin. Her biri en çok 50 MB olabilir.`, office.accept, true)}
         ${active.files.length ? `<ol class="file-list">${active.files.map((file, index) => sortableRow(file, index, active)).join("")}</ol>` : ""}
-        ${officeFontSettings(active)}
-        ${officeNote()}`}`;
+        ${officeFontSettings(active)}`}`;
   const description = image
     ? "Görselleri cihazınızda PDF’ye dönüştürün. Her görsel, çok sayfalı TIFF’lerde her sayfa bir PDF sayfası olur."
     : udf ? "UYAP belgelerini cihazınızda PDF’ye dönüştürün. Birden çok belgeyi ayrı PDF’lere ya da tek PDF’ye çevirebilirsiniz."
     : view.kind === "excel" ? "Excel tablolarını cihazınızda PDF’ye dönüştürün. Görünen her çalışma sayfası, baskı düzeniyle PDF’ye eklenir."
+    : view.kind === "powerpoint" ? "PowerPoint sunumlarını cihazınızda PDF’ye dönüştürün. Her slayt bir PDF sayfası olur."
     : "Word belgelerini cihazınızda PDF’ye dönüştürün. Birden çok belgeyi ayrı PDF’lere ya da tek PDF’ye çevirebilirsiniz.";
   return `${toolHeader("donustur", description)}
     <div class="workspace">
@@ -332,11 +328,11 @@ export function convertScreen(view) {
         ${privacyNote()}
         ${udfBridgeBox(active)}
       </aside>` : `<aside class="panel summary" aria-labelledby="preview-heading">
-        <h2 id="preview-heading">${view.kind === "excel" ? "Excel’den" : "Word’den"} PDF’ye</h2>
+        <h2 id="preview-heading">${office.from} PDF’ye</h2>
         ${documentOutputSettings(active, office.format)}
         ${view.kind === "excel" ? excelSettings(active) : ""}
         ${actionButton(view.kind, "PDF’ye dönüştür", active)}
-        <p class="context-note">${icon("info", 15)}<span>Karmaşık belgelerde satır ve sayfa sonları ${view.kind === "excel" ? "Excel’den" : "Word’den"} farklı olabilir. İndirmeden önce önizlemeyi kontrol edin.</span></p>
+        <p class="context-note">${icon("info", 15)}<span>${view.kind === "powerpoint" ? "Animasyonlar PDF’ye geçmez. Karmaşık slaytların görünümü PowerPoint’ten farklı olabilir." : `Karmaşık belgelerde satır ve sayfa sonları ${office.from} farklı olabilir.`} İndirmeden önce önizlemeyi kontrol edin.</span></p>
         ${privacyNote()}
       </aside>`}
     </div>${resultPanel(active.result)}`;

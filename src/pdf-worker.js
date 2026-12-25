@@ -1,10 +1,10 @@
 import { editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf } from "./pdf-engine.js";
 
-// The Office engine is large, so it loads with the first Word or Excel document.
+// The Office engine is large, so it loads with the first Office document.
 const officeEngine = () => import("./office/engine.js");
 const operations = {
   editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf,
-  ...Object.fromEntries(["inspectWord", "wordToPdf", "inspectExcel", "excelToPdf"]
+  ...Object.fromEntries(["inspectWord", "wordToPdf", "inspectExcel", "excelToPdf", "inspectPowerPoint", "powerPointToPdf"]
     .map(name => [name, async (...args) => (await officeEngine())[name](...args)])),
 };
 let queue = Promise.resolve();

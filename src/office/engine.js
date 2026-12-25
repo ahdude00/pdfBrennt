@@ -1,5 +1,6 @@
-// Worker entry for Word and Excel conversion. The conversions live in ../word and ../excel.
+// Worker entry for Office conversion. The conversions live in ../word, ../excel and ../powerpoint.
 import { convertExcel, inspectExcel as inspectWorkbook } from "../excel/convert.js";
+import { convertPowerPoint, inspectPowerPoint as inspectPresentation } from "../powerpoint/convert.js";
 import { convertWord, inspectWord as inspectDocument } from "../word/convert.js";
 import { fallbackFamily } from "./fonts.js";
 import { maxOfficeFileBytes, OfficeError } from "./shared.js";
@@ -73,6 +74,16 @@ export async function inspectWord(file) {
 export async function inspectExcel(file) {
   inspectWorkbook(await readFile(file));
   return {};
+}
+
+export async function inspectPowerPoint(file) {
+  inspectPresentation(await readFile(file));
+  return {};
+}
+
+export async function powerPointToPdf(file, customFonts) {
+  const bytes = await readFile(file);
+  return convert(() => convertPowerPoint(bytes, { customFonts, loadFont }), "PowerPoint’te");
 }
 
 export async function wordToPdf(file, customFonts) {

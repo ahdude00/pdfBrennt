@@ -142,7 +142,7 @@ export async function convertExcel(bytes, { customFonts = new Map(), loadFont, l
   const digitWidthPt = await digitWidth(workbook, fonts.provider);
   const flow = projectSheetDoc(workbook, { fileName, losses, outlineEntries: true, ...(digitWidthPt ? { digitWidthPt } : {}) });
   const slanted = turnMarkedText(flow);
-  const result = await renderFlow(flow, losses, { fonts, loadFont });
+  const result = await renderFlow(flow, losses, { fonts, loadFont, numbers });
   if (losses.some(({ detail }) => /grid clipped|text budget/u.test(detail))) {
     result.warnings.unshift("Tablo çok büyük olduğu için bir bölümü PDF’ye aktarılamadı. Excel’de baskı alanını daraltıp yeniden deneyin.");
   }
