@@ -6,10 +6,11 @@ Telefon ve bilgisayarda tarayıcıdan açılan bir PDF araç kutusu. Ana sayfada
 
 | Ekran | Akış |
 | --- | --- |
-| **Ana sayfa** | En üstte PDF Dönüştür, PDF Birleştir ve PDF Ayır. Devamında sıkıştırma, sayfa düzenleme, PDF’den görsel alma, filigran, sayfa numaralandırma, OCR ve şifreleme araçları. Masaüstünde kart ızgarası, telefonda dokunmaya uygun kartlar. |
+| **Ana sayfa** | En üstte PDF Dönüştür, PDF Birleştir ve PDF Ayır. Devamında sıkıştırma, sayfa düzenleme, PDF’den görsel alma, PDF’den EPUB’a dönüşüm, filigran, sayfa numaralandırma, OCR ve şifreleme araçları. Masaüstünde kart ızgarası, telefonda dokunmaya uygun kartlar. |
 | **PDF Dönüştür** | PNG, JPEG veya TIFF seç → sayfa boyutunu belirle → PDF’yi önizle ve indir. UDF sekmesinde bir UYAP belgesi seç → PDF’yi önizle ve indir. Word, Excel ve PowerPoint sekmelerinde DOCX, XLSX veya PPTX dosyaları seç → PDF’yi önizle ve indir. |
 | **PDF Birleştir** | En az iki PDF ekle → dosyaları sürükleyerek veya yukarı/aşağı düğmeleriyle sırala → her satırda **Tüm sayfalar** ya da **Sayfa aralığı** seç → toplam sayfa sayısını gör → birleştir. Örneğin `1-3, 7` dört sayfayı alır. Geçersiz aralık ilgili satırda gösterilir. |
 | **PDF Ayır** | Bir PDF aç → küçük resimlerden veya aralık alanından sayfaları seç → seçilenleri tek PDF’ye al, her aralıktan ayrı bir PDF üret veya her sayfayı ayrı çıkar. Birden fazla çıktı ZIP ile birlikte indirilebilir. |
+| **PDF’den EPUB’a** | Bir PDF seç → **Rahat oku** ya da **Düzeni koru** seçeneğini belirle → dönüştür → kitabın başını ve raporu incele → EPUB’u indir. Taranmış PDF’de aynı düğme önce yazıları tanır. |
 
 Telefon ekranında dosya seçme düğmesi her zaman görünür. Birleştirme sırası dokunarak ve klavyeyle de değiştirilebilir. Dosya başına durum, hata ve sonuç eylemleri aynı ekranda kalır.
 
@@ -81,13 +82,37 @@ Tesseract ve PP-OCRv6, dokuz farklı kalitede 27 sentetik Türkçe tarama üzeri
 
 `src/ocr/recognize.js` sayfaları PDF.js ile çizer ve okutur, `src/ocr/text-layer.js` kelimeleri sayfaya çizilmeyen metin (`Tr 3`) olarak yazar. Gerçek taramalarla, fiziksel telefonda ve iOS Safari’de deneme bekliyor.
 
+### PDF’den EPUB’a — uygulandı
+
+Ekran iki çıktı sunar. **Rahat oku** yeniden akan, **Düzeni koru** sayfa düzeni sabit bir EPUB 3 üretir. Sayfaların fotoğrafı çekilmez. İki yolda da metin gerçek metin, çizimler SVG olarak kalır.
+
+- `src/epub/extract.js` PDF’yi PDF.js ile sayfada, parça parça okur: yazılar, çizimler, resimler, yazı tipleri, bağlantılar ve varsa belge yapısı.
+- `src/epub/layout` okuma sırasını, başlıkları, paragrafları, listeleri, tabloları, notları ve yinelenen üstbilgi ile altbilgileri bulur. `src/epub/audit.js` yerleştirilen kelime ve resimleri kaynakla karşılaştırır; eksik kalan her öğe sayfa numarasıyla rapora girer.
+- `src/epub/flow.js`, `src/epub/fixed.js` ve `src/epub/package.js` EPUB dosyasını yazar. Dönüşüm ekranı `src/epub/convert.js`, worker tarafı `src/epub/engine.js` içindedir. Okunan sayfalar worker’a parçalar halinde gönderilir. Her kitap `src/pdf-worker.js` içinde kendi worker’ında hazırlanır; **Durdur** kaynak belgeyi kapatır ve bu worker’ı hemen sonlandırır. İç içe worker açamayan tarayıcıda kitap aynı worker’da hazırlanır, çalışan adım bitince durur.
+- Metin içermeyen sayfalar seçimde bulunur ve mevcut metin tanıma (`src/ocr/recognize.js`) dönüşümden önce çalıştırılır.
+
+Yayın şartı, gerçek belgelerde paragraf, başlık ve üstbilgide Calibre’yi geçmek, kelimelerde ona yetişmekti. Ölçüm geliştirmede kullanılmayan 13 belgede (1.527 sayfa; İngilizce, Fransızca, Portekizce ve bir Türkçe belge) Calibre 7.6.0’ın dört ayarından belge başına en iyisiyle yapıldı (Aralık 2026). Değerler belge ortalamasıdır:
+
+| | İlk ölçüm | Son sürüm | Calibre | Son sürümde önde / geride / eşit |
+| --- | --- | --- | --- | --- |
+| Paragraf (F1) | 94,5 | 94,6 | 79,5 | 13 / 0 / 0 |
+| Başlık (F1) | 84,4 | 85,7 | 23,9 | 12 / 1 / 0 |
+| Metinde kalan üstbilgi ve altbilgi | %3,4 | %1,5 | %99,1 | 12 / 0 / 0 (bir belgede yok) |
+| Bulunan kelime | %99,56 | %99,56 | %99,41 | 2 / 0 / 11 |
+
+Tarafsız sonuç ilk ölçümdür. Ondan sonra düzen çözümleme, bu belgelerde görülen genel hata türlerine göre bir tur daha iyileştirildi; belgelerin kendisi kullanılmadı. Kelimede 0,5, paragraf ve başlıkta 1 puanlık fark eşit sayıldı. Bütün kelimeler birlikte sayıldığında Calibre 0,02 puan öndedir. 13 kitapta EPUBCheck hatası yoktur. Belgelerin çoğu teknik kılavuzdur; roman, ders kitabı ve gerçek mahkeme evrakı ölçülmedi. Yöntem ve tekrar etme adımları `tools/epub/README.md` dosyasındadır. Belge listesi artık açık olduğu için sonraki bir karar başka belgeler ister.
+
+Bilinen sınırlar: formüller ve cümle içindeki kesirler, çizgisiz tablolar, dergi gibi karmaşık sayfalar ve taranmış sayfalardaki tablolar bozulabilir. Taramalarda imza ve resimler yalnızca **Düzeni koru** ile korunur.
+
+Fiziksel telefonda, iOS Safari’de, e-kitap okuyucularda ve Kindle’a gönderme hizmetinde deneme bekliyor.
+
 ## Uygulama sırası
 
 1. **Tasarım prototipi.** Ana sayfa, dönüştürme, birleştirme ve ayırma akışlarını masaüstünde ve telefonda örnek dosyalarla gözden geçir.
 2. **İlk çalışan sürüm ve ücretsiz yayın.** PNG/JPEG → PDF, PDF Birleştir ve PDF Ayır. Önizleme, geçerli sayfa aralıkları, dokunmatik sıralama ve indirme davranışlarını iOS Safari, Android Chrome ve masaüstü tarayıcılarda doğrula. GitHub Actions ile GitHub Pages’e yayın akışını hazırla.
 3. **Office ve UDF doğrulaması.** Tarayıcıda çalışan dönüştürücü adaylarını referans belgelerle ve mobil cihazlarda dene. Kalite ve cihaz uyumluluğu doğrulanan biçimleri aç. Diğer biçimler için kaynak uygulamada PDF dışa aktarma yolunu göster.
 4. **PDF düzenleme.** Aşağıdaki planla sayfa düzenleyiciyi çıkar. Ardından sayfa içi düzenleme araçlarını ekle.
-5. **Diğer PDF araçları.** PDF’den PNG/JPEG alma uygulandı. Metin tanıma (OCR) uygulandı. Sıkıştırma ve parola ile PDF şifreleme sonraki araçlar arasında.
+5. **Diğer PDF araçları.** PDF’den PNG/JPEG alma uygulandı. Metin tanıma (OCR) uygulandı. PDF’den EPUB’a dönüşüm uygulandı. Sıkıştırma ve parola ile PDF şifreleme sonraki araçlar arasında.
 
 ## PDF düzenleme uygulama planı
 

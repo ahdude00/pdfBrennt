@@ -485,6 +485,87 @@ export function ocrScreen(view) {
     </div>${resultPanel(view.result)}`;
 }
 
+const epubModes = [
+  { value: "flow", label: "Rahat oku", detail: "Yazı ekrana göre akar, harf boyunu okurken değiştirebilirsiniz. Telefon ve e-kitap okuyucu için." },
+  { value: "fixed", label: "Düzeni koru", detail: "Sayfalar PDF’deki gibi görünür. Tablet ve bilgisayar için." },
+];
+
+export function epubScreen(view) {
+  const { file, mode } = view;
+  const locked = view.loading || view.busy ? "disabled" : "";
+  const scan = file?.scan.likely;
+  const source = `${uploadZone("epub-input", file ? "Başka PDF seç" : "PDF seç", "Bir PDF dosyası seçin ya da buraya sürükleyin.", ".pdf,application/pdf")}
+    ${file ? `<div class="file-row row-top">${fileDetails(file)}</div>` : ""}
+    <div class="epub-modes" role="radiogroup" aria-labelledby="epub-mode-heading">
+      <h3 id="epub-mode-heading">Nasıl okunsun?</h3>
+      ${epubModes.map(({ value, label, detail }) => `<label class="epub-mode">
+        <input type="radio" name="epub-mode" value="${value}" aria-describedby="epub-mode-${value}" aria-label="${label}" ${mode === value ? "checked" : ""}>
+        <span><strong>${label}</strong><small id="epub-mode-${value}">${detail}</small></span>
+      </label>`).join("")}
+    </div>
+    <p class="context-note">${icon("info", 15)}<span>Kindle’da okuyacaksanız “Rahat oku”yu seçin. “Düzeni koru” ile hazırlanan kitapları Kindle’a gönderme hizmeti kabul etmeyebilir, bunu denemedik.</span></p>`;
+  return `${toolHeader("epub", "PDF’nizi başlıkları, resimleri ve tablolarıyla bir e-kitaba çevirin. Dönüşüm cihazınızda yapılır.")}
+    <div class="workspace">
+      <section class="panel" aria-labelledby="epub-heading">
+        <div class="panel-title">
+          <div><h2 id="epub-heading">Kaynak PDF</h2><p class="panel-lead">Bir PDF seçin ve kitabın nasıl okunacağını belirleyin.</p></div>
+          ${file ? `<button type="button" class="text-button" data-clear ${locked}>Dosyayı kaldır</button>` : ""}
+        </div>
+        ${progressOrFiles(view, source)}
+      </section>
+      <aside class="panel summary" aria-labelledby="epub-summary">
+        <h2 id="epub-summary">Kitap bilgileri</h2>
+        <fieldset class="input-area epub-book" ${locked}>
+          <label class="field-label">Kitap adı (isteğe bağlı)
+            <input class="control" id="epub-title" type="text" value="${e(view.title)}" maxlength="200" autocomplete="off" placeholder="${file ? e(file.name.replace(/\.pdf$/i, "")) : ""}">
+          </label>
+          <label class="field-label">Yazar (isteğe bağlı)
+            <input class="control" id="epub-author" type="text" value="${e(view.author)}" maxlength="200" autocomplete="off">
+          </label>
+        </fieldset>
+        ${scan ? `<p class="notice document-notice">${icon("info", 17)}<span>${file.scan.whole ? "Bu PDF taranmış görünüyor, sayfalarında metin yok." : "Bu PDF’nin bazı sayfaları taranmış görünüyor, onlarda metin yok."} Önce yazılar cihazınızda tanınır. Bu, sayfa başına birkaç saniye sürer ve ilk kullanımda yaklaşık 6 MB indirir.</span></p>` : ""}
+        ${actionButton("epub", scan ? "Yazıları tanı ve dönüştür" : "EPUB’a dönüştür", view, !file)}
+        ${view.stop ? '<button class="button secondary ocr-stop" type="button" data-stop>Durdur</button>'
+          : scan ? `<button class="button secondary ocr-stop" type="button" data-epub-recognize="false" ${locked}>Tanımadan dönüştür</button>` : ""}
+        ${privacyNote()}
+      </aside>
+    </div>${epubResult(view.result)}`;
+}
+
+function epubResult(result) {
+  if (!result) return "";
+  const { kept, checks, removed, details, scanned } = result.report;
+  const size = result.blob.size / 1024 / 1024;
+  const sizeLabel = size >= 1 ? `${size.toLocaleString("tr", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(size * 1024))} KB`;
+  return `<section class="panel result" id="result" aria-labelledby="result-title">
+    <div class="result-header">
+      <div class="result-heading">
+        <span class="icon teal">${icon("check")}</span>
+        <div><h2 id="result-title">E-kitabınız hazır</h2><p class="panel-lead"><strong>${e(result.name)}</strong> · EPUB · ${sizeLabel}</p></div>
+      </div>
+      <a class="button" data-download href="${e(result.url)}" download="${e(result.name)}">${icon("download", 17)} EPUB’u indir</a>
+    </div>
+    ${result.warnings.map(message => `<p class="notice">${e(message)}</p>`).join("")}
+    <div class="epub-result">
+      <div class="epub-preview ${result.mode === "fixed" ? "is-wide" : ""}">
+        <h3 id="epub-preview-heading">Önizleme <small>kitabın başı</small></h3>
+        <iframe id="epub-preview" sandbox tabindex="0" aria-labelledby="epub-preview-heading"></iframe>
+      </div>
+      <div class="epub-report">
+        <h3>Kitaba aktarılanlar</h3>
+        <dl>${kept.map(([label, value]) => `<div><dt>${e(label)}</dt><dd>${e(value)}</dd></div>`).join("")}</dl>
+        ${removed ? `<p class="panel-lead">${e(removed)}</p>` : ""}
+        <h3>${checks.length ? "Bu sayfalara göz atın" : "Kontrol"}</h3>
+        ${checks.length ? `<ul>${checks.map(({ text, pages }) => `<li>${e(text)}${pages ? ` <strong>Sayfa ${e(pages)}</strong>` : ""}</li>`).join("")}</ul>`
+          : '<p class="panel-lead">Dönüşüm sırasında şüpheli bir sayfa görülmedi. Yine de önizlemeye bir göz atın.</p>'}
+        ${scanned && !result.recognized ? '<button class="button secondary" type="button" data-epub-recognize="true">Taranmış sayfalardaki yazıları tanı</button>' : ""}
+        ${details.length ? `<details><summary>Ayrıntılar</summary>${details.map(({ title, lines }) =>
+          `<h4>${e(title)}</h4><ul>${lines.map(line => `<li>${e(line)}</li>`).join("")}</ul>`).join("")}</details>` : ""}
+      </div>
+    </div>
+  </section>`;
+}
+
 function editCommand(command, label, disabled, glyph) {
   return `<button type="button" class="mode-button edit-command" data-edit-command="${command}" ${disabled ? "disabled" : ""}>
     ${glyph ? icon(glyph, 15) : ""}${label}</button>`;

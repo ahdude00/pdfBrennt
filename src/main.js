@@ -1,7 +1,8 @@
 import { zipSync } from "fflate";
 import { catalog, escapeHtml, home, icon, iconTile, renderCatalog } from "./ui.js";
-import { convertScreen, editScreen, imageScreen, imageSelectionSummary, mergeScreen, ocrScreen, splitScreen, thumbnailSize } from "./screens.js";
+import { convertScreen, editScreen, epubScreen, imageScreen, imageSelectionSummary, mergeScreen, ocrScreen, splitScreen, thumbnailSize } from "./screens.js";
 import { showAnnouncement } from "./announcement.js";
+import { loadPart } from "./epub/load.js";
 import { formatRange, parseRange } from "./page-ranges.js";
 import { runPdfOperation } from "./pdf-client.js";
 import { applyPageEdit, hasPageEdits, moveEditedPage, resetPageEdits, toggleEditedPage } from "./page-editor.js";
@@ -17,6 +18,8 @@ const state = {
   edit: { file: null },
   raster: { file: null, mode: "all", range: "", thumbOffset: 0, format: "png", dpi: 150 },
   ocr: { file: null },
+  // mode: "flow" adapts the text to the screen, "fixed" keeps the pages.
+  epub: { file: null, mode: "flow", title: "", author: "" },
   convert: {
     files: [], kind: "image", size: "original",
     // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
@@ -37,6 +40,7 @@ const routes = {
   donustur: { key: "convert", screen: convertScreen },
   gorsel: { key: "raster", screen: imageScreen },
   ocr: { key: "ocr", screen: ocrScreen },
+  epub: { key: "epub", screen: epubScreen },
 };
 let route;
 let nextFileId = 0;
@@ -226,6 +230,8 @@ function render() {
     const { files, busy, loading } = view[view.kind];
     app.querySelector(`#${view.kind}-action`).disabled = Boolean(busy || loading || !files.length);
   }
+  const frame = app.querySelector("#epub-preview");
+  if (frame) frame.srcdoc = view.result.previewHtml;
   const canvas = app.querySelector("#result-canvas");
   if (canvas) void paintResult(toolView(key).result, canvas, app.querySelector("#preview-message"), signal);
 }
@@ -286,7 +292,7 @@ async function loadFiles(key, files) {
   const udf = view === state.convert.udf;
   const kind = officeKind(view);
   const office = officeFormats[kind];
-  const single = key === "split" || key === "edit" || key === "raster" || key === "ocr";
+  const single = key === "split" || key === "edit" || key === "raster" || key === "ocr" || key === "epub";
   if (udf || office) discardResult(view);
   view.loading = true;
   view.problem = "";
@@ -326,6 +332,11 @@ async function loadFiles(key, files) {
             if (pageCount > 1) attachment.kind = `${attachment.kind} · ${pageCount} sayfa`;
           }
           view.files.push(attachment);
+        } else if (key === "epub") {
+          const { inspectForEpub } = await loadPart(import("./epub/convert.js"));
+          const { title, author, ...features } = await inspectForEpub(file);
+          view.file = Object.assign(attachment, features);
+          Object.assign(view, { title, author });
         } else {
           const { pageCount, ...features } = await runPdfOperation("inspectPdf", file);
           Object.assign(attachment, { pages: pageCount, ...features, mode: "all", range: "" });
@@ -485,7 +496,7 @@ async function convertDocuments({ files, merged, convert }, progress) {
   };
 }
 
-function actionRequest(key, view, bridge = false) {
+function actionRequest(key, view, { bridge, recognize }) {
   if (key === "edit") {
     if (!hasPageEdits(view)) return null;
     const name = view.file.name.replace(/\.pdf$/i, "") + "-duzenlenmis";
@@ -511,6 +522,13 @@ function actionRequest(key, view, bridge = false) {
     if (!view.file) return null;
     const name = view.file.name.replace(/\.pdf$/i, "") + "-aranabilir";
     return { operation: "ocr", args: [view.file.file], name: outputName(name, "pdf", "aranabilir-belge") };
+  }
+  if (key === "epub") {
+    if (!view.file) return null;
+    const { file, name, scan } = view.file;
+    const { mode, title, author } = view;
+    const options = { mode, title, author, recognize: recognize ?? scan.likely };
+    return { operation: "epub", args: [file, options], name: outputName(name.replace(/\.pdf$/i, ""), "epub", "kitap") };
   }
   if (key === "raster") {
     const { count, pages } = rasterSelection(view);
@@ -546,10 +564,11 @@ function actionRequest(key, view, bridge = false) {
   return null;
 }
 
-async function processFiles(key, { bridge = false } = {}) {
+// `recognize` decides whether an e-book is made from recognised scans. Without it the file decides.
+async function processFiles(key, { bridge = false, recognize } = {}) {
   const view = toolView(key);
   if (view.loading || view.busy) return;
-  const request = actionRequest(key, view, bridge);
+  const request = actionRequest(key, view, { bridge, recognize });
   if (!request) return;
   discardResult(view);
   view.busy = true;
@@ -563,7 +582,17 @@ async function processFiles(key, { bridge = false } = {}) {
       const { recognizePdf } = await import("./ocr/recognize.js");
       view.stop = new AbortController();
       renderActive(key);
+      focusStop(key);
       result = await recognizePdf(...request.args, { progress: text => showProgress(key, view, text), signal: view.stop.signal });
+    } else if (request.operation === "epub") {
+      view.stop = new AbortController();
+      const { signal } = view.stop;
+      renderActive(key);
+      focusStop(key);
+      const { convertPdfToEpub } = await loadPart(import("./epub/convert.js"));
+      const [file, options] = request.args;
+      const { type, preview: previewHtml, ...book } = await convertPdfToEpub(file, { ...options, progress: text => showProgress(key, view, text), signal });
+      result = { ...book, previewHtml, mimeType: type, recognized: options.recognize };
     } else if (request.operation === "pdfToImages") {
       const { pdfToImages } = await import("./pdf-images.js");
       result = await pdfToImages(...request.args, (done, total) => showProgress(key, view, `${done} / ${total} sayfa`));
@@ -591,6 +620,11 @@ async function processFiles(key, { bridge = false } = {}) {
       focusHeading(error);
     }
   }
+}
+
+// The button that started the work is disabled now. The keyboard continues on the one that ends it.
+function focusStop(key) {
+  if (activeKey() === key && document.activeElement === document.body) app.querySelector("[data-stop]")?.focus({ preventScroll: true });
 }
 
 // Updates the status line while a batch runs, without redrawing the page.
@@ -621,6 +655,7 @@ function clearFiles(view) {
   if (view.files) view.files = [];
   if (view.file) {
     view.file = null;
+    if (view === state.epub) view.title = view.author = "";
     if (view === state.edit) resetPageEdits(view);
     if (view === state.split || view === state.raster) {
       view.range = "";
@@ -685,6 +720,10 @@ app.addEventListener("input", ({ target }) => {
     discardResult(state.merge);
     updateMerge(state.merge);
   }
+  if (target.id === "epub-title" || target.id === "epub-author") {
+    state.epub[target.id === "epub-title" ? "title" : "author"] = target.value;
+    discardResult(state.epub);
+  }
   if (target.id === "split-range") {
     state.split.range = target.value;
     discardResult(state.split);
@@ -709,6 +748,10 @@ app.addEventListener("change", ({ target }) => {
   if (target.id === "image-size") {
     state.convert.size = target.value;
     discardResult(state.convert);
+  }
+  if (target.name === "epub-mode") {
+    state.epub.mode = target.value;
+    discardResult(state.epub);
   }
   if (target.id === "excel-layout" || target.id === "excel-numbers") {
     const view = state.convert.excel;
@@ -794,6 +837,7 @@ app.addEventListener("click", event => {
   }
   if (button.hasAttribute("data-operation")) void processFiles(key);
   if (button.hasAttribute("data-bridge")) void processFiles(key, { bridge: true });
+  if (button.dataset.epubRecognize) void processFiles(key, { recognize: button.dataset.epubRecognize === "true" });
   if (button.hasAttribute("data-stop")) {
     view.stop?.abort();
     button.disabled = true;
