@@ -7,6 +7,7 @@ import { runPdfOperation } from "../pdf-client.js";
 import { extractOptions, extractPdf } from "./extract.js";
 import { conversionError, makeBook, stopped, untilAborted } from "./job.js";
 import { loadPart, notLoaded } from "./load.js";
+import { createPainter } from "./raster.js";
 
 const maxFileSize = 200 * 1024 * 1024;
 // A page with less text than this has nothing to read in an e-book.
@@ -109,10 +110,11 @@ export async function inspectForEpub(file) {
   }
 }
 
-export async function convertPdfToEpub(file, { mode = "flow", title = "", author = "", recognize = false, progress: show = () => {}, signal } = {}) {
+export async function convertPdfToEpub(file, { mode = "flow", kindle: forKindle = false, title = "", author = "", recognize = false, progress: show = () => {}, signal } = {}) {
   const wait = untilAborted(signal);
   // Work that is still ending after a stop must not write over the next status line.
   const progress = text => { if (!signal?.aborted) show(text); };
+  const kindle = forKindle && mode === "flow";
   const warnings = [];
   try {
     let source = file;
@@ -142,12 +144,14 @@ export async function convertPdfToEpub(file, { mode = "flow", title = "", author
     // A damaged page can still hold something. Only a book of nothing but empty damaged pages is refused.
     if (model.warnings.some(({ code }) => code === "page") && model.pages.every(({ items }) => !items.length)) throw conversionError(new Error("No page could be read."));
     const fallback = file.name.replace(/\.pdf$/i, "");
-    const { bytes, preview, report } = await makeBook({ ...model, title: title.trim() || fallback, author: author.trim() }, { mode, now: Date.now() }, {
+    const { bytes, preview, report } = await makeBook({ ...model, title: title.trim() || fallback, author: author.trim() }, { mode, kindle, now: Date.now() }, {
       run: (...args) => runPdfOperation("epub", ...args),
       signal,
       sent: () => progress(mode === "flow" ? "Başlıklar, paragraflar ve görseller sıralanıyor" : "Sayfalar yazılıyor"),
+      painting: (done, total) => progress(`${done} / ${total} çizim resme çevriliyor`),
+      createPainter,
     });
-    return { name: `${fallback || "kitap"}.epub`, bytes, type: "application/epub+zip", pageCount, mode, warnings, report, preview };
+    return { name: `${fallback || "kitap"}${kindle ? "-kindle" : ""}.epub`, bytes, type: "application/epub+zip", pageCount, mode, kindle, warnings, report, preview };
   } catch (error) {
     throw signal?.aborted ? stopped() : error;
   } finally {

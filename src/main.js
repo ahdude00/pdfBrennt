@@ -19,7 +19,7 @@ const state = {
   raster: { file: null, mode: "all", range: "", thumbOffset: 0, format: "png", dpi: 150 },
   ocr: { file: null },
   // mode: "flow" adapts the text to the screen, "fixed" keeps the pages.
-  epub: { file: null, mode: "flow", title: "", author: "" },
+  epub: { file: null, mode: "flow", kindle: false, title: "", author: "" },
   convert: {
     files: [], kind: "image", size: "original",
     // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
@@ -526,9 +526,9 @@ function actionRequest(key, view, { bridge, recognize }) {
   if (key === "epub") {
     if (!view.file) return null;
     const { file, name, scan } = view.file;
-    const { mode, title, author } = view;
-    const options = { mode, title, author, recognize: recognize ?? scan.likely };
-    return { operation: "epub", args: [file, options], name: outputName(name.replace(/\.pdf$/i, ""), "epub", "kitap") };
+    const { mode, kindle, title, author } = view;
+    const options = { mode, kindle, title, author, recognize: recognize ?? scan.likely };
+    return { operation: "epub", args: [file, options], name: outputName(name.replace(/\.pdf$/i, "") + (kindle && mode === "flow" ? "-kindle" : ""), "epub", "kitap") };
   }
   if (key === "raster") {
     const { count, pages } = rasterSelection(view);
@@ -749,8 +749,13 @@ app.addEventListener("change", ({ target }) => {
     state.convert.size = target.value;
     discardResult(state.convert);
   }
+  if (target.id === "epub-kindle") {
+    state.epub.kindle = target.checked;
+    discardResult(state.epub);
+  }
   if (target.name === "epub-mode") {
     state.epub.mode = target.value;
+    for (const note of app.querySelectorAll("[data-epub-for]")) note.hidden = note.dataset.epubFor !== target.value;
     discardResult(state.epub);
   }
   if (target.id === "excel-layout" || target.id === "excel-numbers") {

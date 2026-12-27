@@ -491,7 +491,7 @@ const epubModes = [
 ];
 
 export function epubScreen(view) {
-  const { file, mode } = view;
+  const { file, mode, kindle } = view;
   const locked = view.loading || view.busy ? "disabled" : "";
   const scan = file?.scan.likely;
   const source = `${uploadZone("epub-input", file ? "Başka PDF seç" : "PDF seç", "Bir PDF dosyası seçin ya da buraya sürükleyin.", ".pdf,application/pdf")}
@@ -503,7 +503,11 @@ export function epubScreen(view) {
         <span><strong>${label}</strong><small id="epub-mode-${value}">${detail}</small></span>
       </label>`).join("")}
     </div>
-    <p class="context-note">${icon("info", 15)}<span>Kindle’da okuyacaksanız “Rahat oku”yu seçin. “Düzeni koru” ile hazırlanan kitapları Kindle’a gönderme hizmeti kabul etmeyebilir, bunu denemedik.</span></p>`;
+    <label class="epub-kindle" data-epub-for="flow" ${mode === "flow" ? "" : "hidden"}>
+      <input type="checkbox" id="epub-kindle" aria-describedby="epub-kindle-detail" aria-label="Kindle’da okuyacağım" ${kindle ? "checked" : ""}>
+      <span><strong>Kindle’da okuyacağım</strong><small id="epub-kindle-detail">Harf boyu Kindle’da ayarlanabilsin diye şemalar ve grafikler resim olarak eklenir.</small></span>
+    </label>
+    <p class="context-note" data-epub-for="fixed" ${mode === "fixed" ? "" : "hidden"}>${icon("info", 15)}<span>Kindle’da bu seçenekle yazılar küçük kalır ve büyütülemez. Kindle için “Rahat oku”yu seçin.</span></p>`;
   return `${toolHeader("epub", "PDF’nizi başlıkları, resimleri ve tablolarıyla bir e-kitaba çevirin. Dönüşüm cihazınızda yapılır.")}
     <div class="workspace">
       <section class="panel" aria-labelledby="epub-heading">
@@ -541,7 +545,7 @@ function epubResult(result) {
     <div class="result-header">
       <div class="result-heading">
         <span class="icon teal">${icon("check")}</span>
-        <div><h2 id="result-title">E-kitabınız hazır</h2><p class="panel-lead"><strong>${e(result.name)}</strong> · EPUB · ${sizeLabel}</p></div>
+        <div><h2 id="result-title">E-kitabınız hazır</h2><p class="panel-lead"><strong>${e(result.name)}</strong> · ${result.kindle ? "Kindle için EPUB" : "EPUB"} · ${sizeLabel}</p></div>
       </div>
       <a class="button" data-download href="${e(result.url)}" download="${e(result.name)}">${icon("download", 17)} EPUB’u indir</a>
     </div>

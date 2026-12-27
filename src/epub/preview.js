@@ -2,18 +2,12 @@
 // loads nothing, runs nothing and has no working links.
 import { collectFonts, definitionFinder, renderBook, runLists } from "./flow.js";
 import { isLanguage } from "./package.js";
-import { cleanDrawing, definitionsFor, escapeXml } from "./xml.js";
+import { cleanDrawing, dataUrl, definitionsFor, escapeXml } from "./xml.js";
 
 const policy = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 const largest = 6_000_000; // characters, so that the page stays quick on a phone
 
 const dataSize = bytes => Math.ceil(bytes.length / 3) * 4;
-
-function dataUrl({ type, bytes }) {
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  return `data:${type};base64,${btoa(binary)}`;
-}
 
 const document = ({ language, title, css, body }) => `<!DOCTYPE html>
 <html lang="${language}">
@@ -36,8 +30,9 @@ const withData = (source, files) => source
   .replace(/(src|xlink:href)="(images\/[\w.-]+)"/g, (match, name, path) => files.has(path) ? `${name}="${dataUrl(files.get(path))}"` : match)
   .replace(/url\((fonts\/[\w.-]+)\)/g, (match, path) => files.has(path) ? `url(${dataUrl(files.get(path))})` : match);
 
-/** `limit` is the number of blocks (paragraphs, lists, pictures …), `size` the most characters of HTML. */
-export function previewFlow(model, book, { limit = 120, size = largest } = {}) {
+/** `limit` is the number of blocks (paragraphs, lists, pictures …), `size` the most characters
+ *  of HTML. `kindle` and `painted` as in writeFlowEpub. */
+export function previewFlow(model, book, { limit = 120, size = largest, kindle = false, painted = new Map() } = {}) {
   const omit = new Map();
   const seen = new Set();
   let room = size * 0.9;
@@ -49,10 +44,14 @@ export function previewFlow(model, book, { limit = 120, size = largest } = {}) {
   const wanted = new Set();
   const findDefinition = definitionFinder(model);
   let more = false;
+  let drawings = 0;
   for (const block of book.blocks) {
     if (block.type === "note") continue;
-    const names = block.type === "image" ? [block.name] : block.type === "drawing" ? block.images : [];
-    const ids = block.type === "drawing" ? block.fonts : [];
+    // A Kindle book holds the painted picture in place of the drawing with its fonts and images.
+    const painting = kindle && block.type === "drawing";
+    if (painting) drawings += 1;
+    const names = painting ? [] : block.type === "image" ? [block.name] : block.type === "drawing" ? block.images : [];
+    const ids = block.type === "drawing" && !painting ? block.fonts : [];
     // Everything but the picture data, roughly: markup is a small multiple of the text.
     const text = JSON.stringify(block, (key, value) => key === "svg" ? value.join("").length : value).length * 2;
     if (blocks.length >= limit || text > room) {
@@ -60,7 +59,7 @@ export function previewFlow(model, book, { limit = 120, size = largest } = {}) {
       break;
     }
     room -= text;
-    const picture = cost(names) + fontCost(ids) + (block.type === "drawing" ? drawingSize(block.svg.join("")) * 1.2 : 0);
+    const picture = painting ? dataSize(painted.get(`drawing-${drawings}`)?.bytes ?? []) : cost(names) + fontCost(ids) + (block.type === "drawing" ? drawingSize(block.svg.join("")) * 1.2 : 0);
     if (picture > room) omit.set(block, "Resim önizlemeye sığmadı, kitapta yer alıyor");
     else {
       room -= picture;
@@ -71,7 +70,7 @@ export function previewFlow(model, book, { limit = 120, size = largest } = {}) {
     for (const runs of runLists(block)) for (const { note } of runs) if (notes.has(note)) wanted.add(note);
   }
   for (const id of wanted) blocks.push(notes.get(id));
-  const { language, title, css, documents, files } = renderBook(model, { ...book, blocks }, { inert: true, omit });
+  const { language, title, css, documents, files } = renderBook(model, { ...book, blocks }, { inert: true, omit, kindle, painted });
   const body = documents.map(part => part.body).join("\n");
   const frame = "html{color:#1d2925;background:#fff}body{max-width:36em;margin:0 auto;padding:1.2em 1.1em 2em;font:1.05em/1.55 Georgia,\"Times New Roman\",serif}"
     + "a{text-decoration:underline}p.more{margin-top:2em;text-align:center;font:.85em/1.5 system-ui,sans-serif;text-indent:0;opacity:.75}\n";

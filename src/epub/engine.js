@@ -2,13 +2,15 @@
 // starts for each book and ends when the book is finished or the visitor stops.
 import { formatRange } from "../page-ranges.js";
 import { buildBook } from "./layout/index.js";
-import { writeFlowEpub } from "./flow.js";
+import { drawingsToPaint, writeFlowEpub } from "./flow.js";
 import { writeFixedEpub } from "./fixed.js";
 import { previewFixed, previewFlow } from "./preview.js";
 
 const previewBlocks = 120;
 const previewPages = 6;
 let model;
+// Only for a Kindle book: the finished layout, its drawings, and what the page made of them.
+let kindle;
 
 // A book arrives in portions, because one large message would hold up the page.
 const steps = {
@@ -21,28 +23,45 @@ const steps = {
     for (const [name, image] of images) model.images.set(name, image);
     return {};
   },
-  finish({ mode, now }) {
+  layout() {
+    const book = buildBook(model);
+    kindle = { book, drawings: drawingsToPaint(model, book), painted: new Map(), failed: [] };
+    return { drawings: kindle.drawings.map(({ width, height }) => ({ width, height })) };
+  },
+  drawing(index) {
+    return { svg: kindle.drawings[index].svg };
+  },
+  painted({ index, picture }) {
+    const { key, page } = kindle.drawings[index];
+    if (picture) kindle.painted.set(key, picture);
+    else kindle.failed.push({ kind: "unpainted", page });
+    kindle.drawings[index] = null;
+    return {};
+  },
+  finish(options) {
     try {
-      return write(mode, now);
+      return write(options);
     } finally {
-      model = null;
+      model = kindle = null;
     }
   },
   cancel() {
-    model = null;
+    model = kindle = null;
     return {};
   },
 };
 
-function write(mode, now) {
+function write({ mode, now }) {
   if (mode === "fixed") {
     const { bytes, warnings } = writeFixedEpub(model, { now });
     return { bytes, preview: previewFixed(model, { limit: previewPages }), report: describeFixed(model, warnings) };
   }
-  const book = buildBook(model);
+  const book = kindle?.book ?? buildBook(model);
+  const variant = kindle ? { kindle: true, painted: kindle.painted } : {};
+  if (kindle) book.report.uncertain.push(...kindle.failed);
   return {
-    bytes: writeFlowEpub(model, book, { now }),
-    preview: previewFlow(model, book, { limit: previewBlocks }),
+    bytes: writeFlowEpub(model, book, { now, ...variant }),
+    preview: previewFlow(model, book, { limit: previewBlocks, ...variant }),
     report: describeFlow(model, book.report),
   };
 }
@@ -84,6 +103,7 @@ const reasons = {
   table: "Tablo tam anlaşılamadı.",
   strike: "Üstü çizili yazı olabilir, çizgi kitaba geçmemiş olabilir. PDF ile karşılaştırın.",
   drawing: "Bir çizim sayfa sonunda kesiliyor, kitapta parçalı duruyor.",
+  unpainted: "Bir çizim resme çevrilemedi, kitapta yalnızca yazısı var.",
   formula: "Formüller tam aktarılamamış olabilir.",
   rotated: "Yan veya eğik duran yazı var.",
   other: "Yazı tipi, renk veya desen PDF’dekinden farklı görünebilir. Bu sayfaları PDF ile karşılaştırın.",

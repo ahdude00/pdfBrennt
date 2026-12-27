@@ -1,7 +1,8 @@
 // Book (see layout/index.js) → flowing EPUB 3. The reader keeps control of font, size, margins
 // and night mode; the styles below only say what the parts of the text are.
+import { codeLine, kindleCss, mostColumns, opaquePng, placeCells, splitTable } from "./kindle.js";
 import { isLanguage, packageEpub, wordsFor } from "./package.js";
-import { cleanDrawing, cleanText, escapeXml, safeUrl } from "./xml.js";
+import { cleanDrawing, cleanText, dataUrl, escapeXml, safeUrl } from "./xml.js";
 
 // Weak e-readers fail on very long documents. Sizes are in characters of markup, estimated.
 const softSize = 100_000; // from here on, the next heading starts a new document
@@ -14,6 +15,9 @@ const words = {
   en: { notes: "Notes", back: "Back to the text", image: "Image", drawing: "Drawing", page: number => ` (page ${number})`, missing: "This image could not be added",
     summary: "This book was converted from a PDF file automatically. Headings, lists, tables and notes are marked up." },
 };
+
+// Every letter of a drawing has its own place.
+const drawingCss = "text{white-space:pre;font-kerning:none;font-variant-ligatures:none;letter-spacing:0;word-spacing:0}";
 
 const css = `body{overflow-wrap:break-word;word-wrap:break-word}
 p{margin:0;text-indent:1.3em;widows:2;orphans:2;-webkit-hyphens:auto;hyphens:auto}
@@ -43,7 +47,7 @@ figure{margin:1.2em 0;text-align:center;page-break-inside:avoid;break-inside:avo
 figure img,figure svg{height:auto;vertical-align:middle}
 figure img{background-color:#fff}
 figcaption,caption{margin:.5em 0;font-size:.85em;text-align:center;text-indent:0}
-svg text{white-space:pre;font-kerning:none;font-variant-ligatures:none;letter-spacing:0;word-spacing:0}
+svg ${drawingCss}
 table{margin:1em auto;border-collapse:collapse;font-size:.85em;line-height:1.35}
 th,td{padding:.3em .5em;border:1px solid;text-align:left;vertical-align:top;text-indent:0}
 tr{page-break-inside:avoid;break-inside:avoid}
@@ -303,15 +307,61 @@ export function collectFonts(fonts) {
   };
 }
 
+function drawingParts(block, find, options) {
+  const [x, y] = block.box.map(value => value - 1);
+  const width = Math.max(1, block.box[2] - x + 1);
+  const height = Math.max(1, block.box[3] - y + 1);
+  const inner = cleanDrawing(block.svg, find, options);
+  // Lines are drawn for white paper and must stay visible at night. A drawing that has only
+  // light colours came from a dark page.
+  const lights = [...inner.matchAll(/\s(?:fill|stroke)="(#[\da-f]{6})"/giu)].map(([, color]) => luminance(color).value);
+  const paper = lights.length && lights.every(value => value > 0.6) ? "#333333" : "#ffffff";
+  const letters = [...inner.matchAll(/>([^<]+)</gu)].map(([, value]) => value).join(" ")
+    .replace(/&(amp|lt|gt|quot|apos);/gu, (match, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[name]));
+  const content = `<rect x="${number(x)}" y="${number(y)}" width="${number(width)}" height="${number(height)}" fill="${paper}"/>\n${inner}`;
+  return { x, y, width, height, letters, content };
+}
+
+const openSvg = ({ x, y, width, height }, attributes) => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+  + `viewBox="${[x, y, width, height].map(number).join(" ")}" ${attributes}>\n`;
+
+// The drawings of a book by the name under which writeFlowEpub looks for their picture.
+const namedDrawings = book => book.blocks.filter(({ type }) => type === "drawing").map((block, index) => [`drawing-${index + 1}`, block]);
+
+/**
+ * Every drawing as an SVG document that needs nothing else, for the page to paint. Width and
+ * height are CSS pixels at the size in print. An `svg` is made when it is read, because each
+ * holds its fonts and pictures.
+ */
+export function drawingsToPaint(model, book) {
+  const find = definitionFinder(model);
+  return namedDrawings(book).map(([key, block]) => {
+    const [width, height] = [2, 3].map(side => Math.max(1, Math.round((block.box[side] - block.box[side - 2] + 2) * 4 / 3)));
+    return {
+      key, page: block.page, width, height,
+      get svg() {
+        let nextId = 0;
+        const fonts = collectFonts(model.fonts);
+        const image = name => model.images.has(name) ? dataUrl(model.images.get(name)) : null;
+        const art = drawingParts(block, find, { newId: () => `s${nextId += 1}`, image, font: fonts.classOf });
+        const css = fonts.css().replace(/url\((fonts\/[\w.-]+)\)/gu, (match, path) => `url(${dataUrl(fonts.files.get(path))})`);
+        return `${openSvg(art, `width="${width}" height="${height}"`)}<style>${css}${drawingCss}</style>\n${art.content}\n</svg>`;
+      },
+    };
+  });
+}
+
 /**
  * Writes the book as XHTML. `inert` leaves out every link address and `omit` holds blocks whose
- * picture is replaced by a sentence; both are for the preview.
+ * picture is replaced by a sentence; both are for the preview. `kindle` keeps to what Amazon's
+ * converter knows (see kindle.js); `painted` then holds the pictures of the drawings by key.
  * Returns what packageEpub needs.
  */
-export function renderBook(model, book, { inert = false, omit = new Map() } = {}) {
+export function renderBook(model, book, { inert = false, omit = new Map(), kindle = false, painted = new Map() } = {}) {
   const language = bookLanguage(model, book);
   const text = wordsFor(language, words);
-  const blocks = book.blocks.flatMap(block => [...pieces(block)]);
+  const blocks = book.blocks.flatMap(block => [...pieces(block)])
+    .flatMap(block => kindle && block.type === "table" ? splitTable(block, headRows(block.rows)) : [block]);
 
   const files = new Map();
   const imagePaths = new Map();
@@ -360,6 +410,7 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     return document;
   });
   const commonColor = bodyColor(blocks);
+  const drawingKeys = new Map(namedDrawings(book).map(([key, block]) => [block, key]));
 
   let current;
   const address = ({ document, key }) => document === current ? `#${key}` : `${document.name}#${key}`;
@@ -370,7 +421,7 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     if (!imagePaths.has(name)) {
       const path = `images/image-${imagePaths.size + 1}.${image.type === "image/jpeg" ? "jpg" : "png"}`;
       imagePaths.set(name, path);
-      files.set(path, { type: image.type, bytes: image.bytes });
+      files.set(path, { type: image.type, bytes: kindle && image.type === "image/png" ? opaquePng(image.bytes) : image.bytes });
     }
     return imagePaths.get(name);
   }
@@ -413,6 +464,21 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     return result.filter(({ text: value }) => value);
   }
 
+  function refer(run) {
+    const note = notes.get(run.note);
+    note.references += 1;
+    const id = `${note.key}-from${note.references > 1 ? `-${note.references}` : ""}`;
+    note.from ??= { document: current, key: id };
+    return { note, id };
+  }
+
+  // As in Amazon's example: the link stands inside the raised sign.
+  function noteLink(run, html) {
+    const { note, id } = refer(run);
+    const link = `<a id="${id}" href="${address(note)}" epub:type="noteref">${html}</a>`;
+    return run.sup ? `<sup>${link}</sup>` : run.sub ? `<sub>${link}</sub>` : link;
+  }
+
   function inline(runs, { heading = false } = {}) {
     return tidy(runs, heading).map(run => {
       if (run.lineBreak) return "<br/>";
@@ -422,15 +488,15 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
       if (run.mono) html = `<code>${html}</code>`;
       if (run.italic) html = `<i>${html}</i>`;
       if (run.bold) html = `<b>${html}</b>`;
-      if (run.underline) html = `<u>${html}</u>`;
-      if (run.strike) html = `<s>${html}</s>`;
+      if (run.underline) html = kindle ? `<span class="underline">${html}</span>` : `<u>${html}</u>`;
+      // Of the tags for struck-out text only <del> is in both lists of the guidelines; the style
+      // line-through is in the list of what is not supported.
+      if (run.strike) html = kindle ? `<del>${html}</del>` : `<s>${html}</s>`;
+      if (run.note && kindle && !inert) return before + noteLink(run, html) + after;
       if (run.sup) html = `<sup>${html}</sup>`;
       if (run.sub) html = `<sub>${html}</sub>`;
       if (run.note) {
-        const note = notes.get(run.note);
-        note.references += 1;
-        const id = `${note.key}-from${note.references > 1 ? `-${note.references}` : ""}`;
-        note.from ??= { document: current, key: id };
+        const { note, id } = refer(run);
         html = inert ? `<a>${html}</a>` : `<a id="${id}" href="${address(note)}" epub:type="noteref" role="doc-noteref">${html}</a>`;
       } else if (run.target) html = inert ? `<a>${html}</a>` : `<a href="${address(run.target)}">${html}</a>`;
       else if (run.href) html = inert ? `<a>${html}</a>` : `<a href="${escapeXml(run.href)}">${html}</a>`;
@@ -478,6 +544,122 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
       head ? `<thead>\n${lines(0, head)}</thead>\n` : ""}<tbody>\n${lines(head, rows.length)}</tbody>\n</table>`;
   }
 
+  // --- The Kindle variant of the blocks ---
+
+  // Class and direction; without selectors for attributes the class says which side the text is on.
+  function marks(name, value) {
+    const side = direction(value, language);
+    const names = [name, side.includes("rtl") ? "rtl" : ""].filter(Boolean).join(" ");
+    return `${names ? ` class="${names}"` : ""}${side}`;
+  }
+
+  const kindleParagraph = (name, runs) => {
+    const html = inline(runs);
+    return html && `<p${marks(name, plain(runs))}>${html}</p>`;
+  };
+
+  function kindleTable({ rows, caption, head, columns }) {
+    if (!rows.some(row => row.length)) return "";
+    tables += 1;
+    // Above the table: a caption inside it is one of the things that make a conversion fail.
+    const title = kindleParagraph("caption", caption);
+    const body = columns > mostColumns ? records(rows, head) : grid(rows, head);
+    return [title, body].filter(Boolean).join("\n");
+  }
+
+  function grid(rows, head) {
+    const cell = ({ runs, header, colSpan, rowSpan }) => {
+      const tag = header ? "th" : "td";
+      return `<${tag}${colSpan > 1 ? ` colspan="${colSpan}"` : ""}${rowSpan > 1 ? ` rowspan="${rowSpan}"` : ""}${marks("", plain(runs))}>${inline(runs)}</${tag}>`;
+    };
+    const lines = list => list.map(row => `<tr>${row.map(cell).join("")}</tr>\n`).join("");
+    return `<table>\n${head ? `<thead>\n${lines(rows.slice(0, head))}</thead>\n` : ""}<tbody>\n${lines(rows.slice(head))}</tbody>\n</table>`;
+  }
+
+  // A table that is too wide for any Kindle: each row as a list of "column: value". The heads
+  // come first once as they are, for links in them and for columns that hold nothing.
+  function records(rows, head) {
+    const { cells, columns } = placeCells(rows);
+    const over = (place, column) => place.column <= column && place.column + place.width > column;
+    const heads = cells.filter(({ row }) => row < head);
+    const labels = Array.from({ length: columns }, (_, column) => heads.filter(place => over(place, column))
+      .map(({ cell }) => tidy(cell.runs).map(run => run.text).join("").trim()).filter(Boolean).join(", "));
+    const parts = heads.map(({ cell }) => inline(cell.runs)).filter(Boolean);
+    const written = parts.length ? [`<div class="record">\n<p class="record">${parts.join(" · ")}</p>\n</div>`] : [];
+    const byRow = rows.map(() => []);
+    for (const place of cells) for (let row = Math.max(head, place.row); row < place.row + place.height; row += 1) byRow[row].push(place);
+    for (const row of byRow.slice(head)) {
+      const values = row.sort((a, b) => a.column - b.column).map(place => {
+        const html = inline(place.cell.runs);
+        if (!html) return "";
+        const label = [...new Set(labels.slice(place.column, place.column + place.width))].filter(Boolean).join(" / ");
+        return `<p${marks("record", label || plain(place.cell.runs))}>${label ? `<b>${escapeXml(label)}:</b> ` : ""}${html}</p>\n`;
+      }).join("");
+      if (values) written.push(`<div class="record">\n${values}</div>`);
+    }
+    return written.join("\n");
+  }
+
+  function kindleList(block) {
+    const items = block.items.filter(item => item.children || plain(item.runs).trim());
+    if (!items.length) return "";
+    const tag = block.ordered ? "ol" : "ul";
+    const numbering = block.ordered && { a: "lower-alpha", A: "upper-alpha", i: "lower-roman", I: "upper-roman" }[block.numbering];
+    const start = block.ordered && Number.isInteger(block.start) && block.start !== 1 ? ` start="${block.start}"` : "";
+    return `<${tag}${numbering ? ` class="${numbering}"` : ""}${start}${direction(plain(items[0].runs), language)}>\n${items.map(({ runs, children }) =>
+      `<li${marks("", plain(runs))}>${inline(runs)}${children ? kindleList(children) : ""}</li>\n`).join("")}</${tag}>`;
+  }
+
+  // Only a share of the width, larger than on paper because the screen is narrower than a page,
+  // and less for a tall picture. Kindle ignores or does not know the other limits.
+  function kindlePicture(path, alt, share, width, height, caption) {
+    const part = Math.min(100, clamp(Number(share) || 1, 0.02, 1) * 160, width / height * 140);
+    return figure(`<img src="${path}" alt="${alt}" style="width:${Math.max(1, Math.round(part))}%"/>`, caption);
+  }
+
+  function kindleDrawing(block) {
+    pictures += 1;
+    const { letters, width, height } = drawingParts(block, findDefinition, { newId: () => "s", image: () => null, font: () => "" });
+    if (omit.has(block)) return figure(`<p class="center">[${escapeXml(omit.get(block))}]</p>`, block.caption);
+    const alt = alternative(block, "drawing", letters);
+    const picture = painted.get(drawingKeys.get(block));
+    // Without a picture at least all the words are there.
+    if (!picture) return figure(`<p class="center">[${escapeXml(text.missing)}: ${escapeXml(letters.replace(/\s+/gu, " ").trim()) || alt}]</p>`, block.caption);
+    const path = `images/${drawingKeys.get(block)}.${picture.type === "image/jpeg" ? "jpg" : "png"}`;
+    files.set(path, { type: picture.type, bytes: picture.bytes });
+    return kindlePicture(path, alt, block.share, width, height, block.caption);
+  }
+
+  // `before` is the block that stands above: a paragraph after another one is indented.
+  function kindleWrite(block, before) {
+    if (block.type === "heading") {
+      const html = inline(block.runs, { heading: true });
+      const level = clamp(Math.trunc(block.level) || 1, 1, 6);
+      return html ? `<h${level} id="${headingKeys.get(block)}"${marks("", plain(block.runs))}>${html}</h${level}>` : `<div id="${headingKeys.get(block)}"></div>`;
+    }
+    if (block.type === "note") return kindleParagraph("note", block.marker ? [{ text: `${block.marker} ` }, ...block.runs] : block.runs);
+    if (block.type === "paragraph") {
+      return kindleParagraph(["center", "right"].includes(block.align) ? block.align : before?.type === "paragraph" ? "" : "first", block.runs);
+    }
+    if (block.type === "list") return kindleList(block);
+    if (block.type === "code") return `<div class="code">\n${block.lines.map(line => `<p class="code">${escapeXml(codeLine(cleanText(line)))}</p>\n`).join("")}</div>`;
+    if (block.type === "table") return kindleTable(block);
+    if (block.type === "drawing") return kindleDrawing(block);
+    return write(block);
+  }
+
+  // Amazon asks for links both ways and shows this form.
+  function kindleNotes(list) {
+    if (!list.length) return "";
+    return `<div class="notes">\n${list.map(note => {
+      const marker = escapeXml(cleanText(note.block.marker).trim() || "*");
+      const link = inert || !note.from ? marker : `<a href="${address(note.from)}" epub:type="noteref">${marker}</a>`;
+      return `<aside id="${note.key}" epub:type="footnote"><p${marks("note", plain(note.block.runs))}>${link} ${inline(note.block.runs)}</p></aside>`;
+    }).join("\n")}\n</div>`;
+  }
+
+  // --- Both variants ---
+
   // Width as on paper, but on a phone not smaller than it was in print, and never higher than
   // the screen. Readers that do not know min() keep the plain share.
   function pictureSize(share, width, height) {
@@ -502,25 +684,16 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     const data = model.images.get(block.name);
     const alt = alternative(block, "image");
     if (omit.has(block) || !data) return figure(`<p class="center">[${escapeXml(omit.get(block) ?? text.missing)}: ${alt}]</p>`, block.caption);
+    if (kindle) return kindlePicture(imagePath(block.name), alt, block.share, data.width, data.height, block.caption);
     return figure(`<img src="${imagePath(block.name)}" alt="${alt}" width="${data.width}" height="${data.height}" style="${pictureSize(block.share, data.width, data.height)}"/>`, block.caption);
   }
 
   function drawing(block) {
     pictures += 1;
     if (omit.has(block)) return figure(`<p class="center">[${escapeXml(omit.get(block))}]</p>`, block.caption);
-    const [x, y] = block.box.map(value => value - 1);
-    const width = Math.max(1, block.box[2] - x + 1);
-    const height = Math.max(1, block.box[3] - y + 1);
-    const inner = cleanDrawing(block.svg, findDefinition, { newId: () => `s${nextId += 1}`, image: imagePath, font: fonts.classOf });
-    // Lines are drawn for white paper and must stay visible at night. A drawing that has only
-    // light colours came from a dark page.
-    const lights = [...inner.matchAll(/\s(?:fill|stroke)="(#[\da-f]{6})"/giu)].map(([, color]) => luminance(color).value);
-    const paper = lights.length && lights.every(value => value > 0.6) ? "#333333" : "#ffffff";
-    const letters = [...inner.matchAll(/>([^<]+)</gu)].map(([, value]) => value).join(" ")
-      .replace(/&(amp|lt|gt|quot|apos);/gu, (match, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[name]));
-    return figure(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${[x, y, width, height].map(number).join(" ")}" `
-      + `width="${Math.round(width)}" height="${Math.round(height)}" role="img" aria-label="${alternative(block, "drawing", letters)}" style="${pictureSize(block.share, width, height)}">\n`
-      + `<rect x="${number(x)}" y="${number(y)}" width="${number(width)}" height="${number(height)}" fill="${paper}"/>\n${inner}\n</svg>`, block.caption);
+    const art = drawingParts(block, findDefinition, { newId: () => `s${nextId += 1}`, image: imagePath, font: fonts.classOf });
+    return figure(openSvg(art, `width="${Math.round(art.width)}" height="${Math.round(art.height)}" role="img" aria-label="${alternative(block, "drawing", art.letters)}" style="${pictureSize(block.share, art.width, art.height)}"`)
+      + `${art.content}\n</svg>`, block.caption);
   }
 
   function write(block) {
@@ -570,9 +743,9 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     const name = own[0] ? headingText(own[0]) : chapter;
     if (own.length) chapter = headingText(own.at(-1));
     for (const block of own) toc.push({ title: headingText(block), level: block.level, href: `${document.name}#${headingKeys.get(block)}` });
-    const body = [...document.blocks.map(write).filter(Boolean)];
+    const body = document.blocks.map((block, index) => kindle ? kindleWrite(block, document.blocks[index - 1]) : write(block)).filter(Boolean);
     // Notes last: writing the text above has set where each one is called from.
-    const end = noteList(document.notes);
+    const end = kindle ? kindleNotes(document.notes) : noteList(document.notes);
     return { name: document.name, title: name, body: [...body, end].filter(Boolean).join("\n") || "<p></p>" };
   });
   if (!written.length) written.push({ name: "part-001.xhtml", title, body: "<p></p>" });
@@ -581,7 +754,7 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
 
   const visual = pictures > 0;
   return {
-    title, author: cleanText(book.author || model.author), language, documents: written, css: css + fonts.css(), toc, files: new Map([...files, ...fonts.files]),
+    title, author: cleanText(book.author || model.author), language, documents: written, css: kindle ? kindleCss : css + fonts.css(), toc, files: new Map([...files, ...fonts.files]),
     accessibility: {
       modes: visual ? ["textual", "visual"] : ["textual"],
       sufficient: !visual || !missingAlt ? ["textual"] : ["textual,visual"],
@@ -591,6 +764,6 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
   };
 }
 
-export function writeFlowEpub(model, book, { now, id } = {}) {
-  return packageEpub({ ...renderBook(model, book), layout: "flow", now, id });
+export function writeFlowEpub(model, book, { now, id, kindle = false, painted } = {}) {
+  return packageEpub({ ...renderBook(model, book, { kindle, painted }), layout: kindle ? "reflowable" : "flow", now, id });
 }

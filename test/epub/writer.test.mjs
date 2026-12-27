@@ -1,11 +1,15 @@
 // Writes books from hand-made models and checks the files the way a strict reading system would:
 // every part is parsed, every id must be unique and every link must lead somewhere.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { strFromU8, unzipSync } from "fflate";
-import { guessLanguage, readableColor, writeFlowEpub } from "../../src/epub/flow.js";
+import { drawingsToPaint, guessLanguage, readableColor, writeFlowEpub } from "../../src/epub/flow.js";
+import { codeLine, opaquePng } from "../../src/epub/kindle.js";
 import { packageEpub } from "../../src/epub/package.js";
+import { encodePng } from "../../src/epub/png.js";
 import { previewFixed, previewFlow } from "../../src/epub/preview.js";
+import UPNG from "@pdf-lib/upng";
 import { cleanSvg, escapeXml, safeUrl } from "../../src/epub/xml.js";
 import { parseXml } from "../../src/udf/xml.js";
 
@@ -395,4 +399,160 @@ test("links: a very long address does not hold up the book", () => {
   assert.ok(performance.now() - start < 1000);
   assert.equal(url, `https://ornek.example/#${"aaaa%23".repeat(20_000)}`);
   assert.equal(safeUrl("https://ornek.example/a?b=1#c#d"), "https://ornek.example/a?b=1#c%23d");
+});
+
+// --- The Kindle variant ---
+
+const { decode, toRGBA8 } = UPNG.default ?? UPNG;
+const pixels = png => new Uint8Array(toRGBA8(decode(png.slice().buffer))[0]);
+
+const wideNames = Array.from({ length: 12 }, (_, index) => `Sütun${index}`);
+const everything = () => [
+  paragraph("Kapak"), { ...paragraph("Ortada"), align: "center" }, { ...paragraph("Sağda"), align: "right" },
+  heading(1, "Birinci bölüm", "a"),
+  paragraph("Metin ", run("kalın", { bold: true }), " ", run("eğik", { italic: true }), " ", run("altı çizili", { underline: true }), " ", run("geçersiz madde", { strike: true }), run("2", { sup: true }), run("n", { sub: true }), " ", run("kod", { mono: true }), " ", run("kırmızı", { color: "#ff0000" }),
+    run("1", { sup: true, note: "n1" }), run(" bölüm", { target: "b" }), run(" site", { href: "https://example.org/a?b=1&c=2" })),
+  paragraph(long), note("n1", "1", "Notun ", run("metni", { italic: true })), note("alone", "9", "Yalnız not"),
+  { type: "list", ordered: true, numbering: "A", start: 2, page: 1, items: [{ runs: [run("madde"), run("\n"), run("ikinci paragraf")] }, { runs: [run("iç")], children: { type: "list", ordered: false, items: [{ runs: [run("içteki")] }] } }] },
+  { type: "code", lines: ["if (a <  b) {", "", "\tc  &   d", "}"], page: 1 },
+  heading(2, "İkinci bölüm", "b"),
+  { type: "table", caption: [run("Tablo bir")], page: 2, rows: [[cell("Ad", { header: true }), cell("Sayı", { header: true, colSpan: 2 })], [cell("Elma", { rowSpan: 2, header: true }), cell("bir"), cell("iki")], [cell("üç"), cell("مرحبا")]] },
+  { type: "table", caption: [run("Tablo iki")], page: 2, rows: [wideNames.map((name, index) => ({ ...cell(name, { header: true }), runs: [run(name), ...(index === 3 ? [run("1", { note: "n1", sup: true })] : [])] })), wideNames.map((_, index) => cell(index === 5 ? "" : `değer${index}`))] },
+  { type: "image", name: "img1.png", share: 0.3, alt: "Bir nokta", caption: [run("Şekil bir")], page: 3 },
+  drawing(['<path d="M10 10L20 20" stroke="#000000" fill="none"/>', '<text class="f-g_d0_f1" x="1 2" y="3">Çizimdeki yazı</text>', '<image href="images/img1.png" width="1" height="1"/>'], { caption: [run("Şekil iki")] }),
+  { type: "break", page: 4 }, paragraph("Son söz"),
+];
+const paintAll = (model, book) => new Map(drawingsToPaint(model, book).map(({ key, width, height }) => [key, { type: "image/png", bytes: pixel, width, height }]));
+function writeKindle(blocks, painted) {
+  const [model, book] = [makeModel(), makeBook(blocks)];
+  return open(writeFlowEpub(model, book, { now, id, kindle: true, painted: painted ?? paintAll(model, book) }));
+}
+const wordsOf = html => html.replace(/<svg[\s\S]*?<\/svg>/gu, " ").replace(/<\/span><span>/gu, " ").replace(/<\/?(?:b|i|u|s|del|sup|sub|code|span|a)( [^>]*)?>/gu, "").replace(/<[^>]*>/gu, " ").split(/\s+/u).filter(Boolean);
+
+test("the normal book stays as it was released", () => {
+  // Made with the version before the Kindle variant. A deliberate change of the normal book
+  // changes this value.
+  const { parts } = open(writeFlowEpub(makeModel(), makeBook(everything()), { now, id }));
+  const hash = createHash("sha256");
+  for (const [path, bytes] of Object.entries(parts)) hash.update(path).update(bytes);
+  assert.equal(hash.digest("hex"), "f542ce9a6ee438698216e11aebdf949aa328b211d7ad7248157a71d7a48c0a76");
+});
+
+test("kindle: only what Amazon's guidelines list", () => {
+  const { pages, css, opf, html, parts, order } = writeKindle(everything());
+  // Kindle Publishing Guidelines 2026.3, sections 18.1, 18.2, 19.1 and 19.2.
+  const tags = new Set("a aside b br caption code del div figcaption figure h1 h2 h3 h4 h5 h6 hr i img li ol p pre span sub sup table tbody td th thead tr ul".split(" "));
+  const attributes = new Set("alt class colspan dir epub:type href id rowspan src start style".split(" "));
+  const styles = new Set(["border-collapse", "border-style", "border-top-style", "border-top-width", "border-width", "color", "font-family", "font-size", "font-weight", "list-style-type",
+    "margin-bottom", "margin-left", "margin-right", "margin-top", "padding", "text-align", "text-decoration", "text-indent", "vertical-align", "width"]);
+  const declarations = [...css.matchAll(/([\w-]+):([^;}]+)/gu)].map(([, name, value]) => [name, value]);
+  for (const href of order) for (const { name, attributes: own } of [...walk(pages.get(href).root.children[1])].slice(1)) {
+    assert.ok(tags.has(name), name);
+    for (const [key, value] of Object.entries(own)) {
+      assert.ok(attributes.has(key), `${key} on ${name}`);
+      if (key === "style") declarations.push(...value.split(";").map(part => part.split(":")));
+    }
+  }
+  for (const [name, value] of declarations) {
+    assert.ok(styles.has(name), name);
+    assert.match(value, /^(?:-?(?:\d*\.)?\d+(?:em|px|%)?|#[\da-f]{6}|left|right|center|top|bold|solid|collapse|underline|monospace|(?:lower|upper)-(?:alpha|roman))$/u, `${name}: ${value}`);
+  }
+  // Selectors: a tag, or a tag with one class.
+  for (const [, selectors] of css.matchAll(/(?:^|\})\s*([^{}]+)\{/gu)) for (const selector of selectors.split(",")) assert.match(selector.trim(), /^[a-z]\w*(?:\.[a-z-]+)?$/u);
+  // The reader decides about body text.
+  assert.doesNotMatch(css, /@|(?:^|\})\s*(?:html|body)\b|line-height/u);
+  assert.match(css, /^p\{margin-top:0;margin-bottom:0;text-indent:1\.3em\}/u);
+  assert.match(opf, /rendition:layout">reflowable</u);
+  assert.doesNotMatch(opf, /pre-paginated|ibooks|properties="svg"/u);
+  assert.doesNotMatch(html, /<svg/u);
+  assert.deepEqual(Object.keys(parts).filter(path => /images|fonts/u.test(path)), ["EPUB/images/image-1.png", "EPUB/images/drawing-1.png"]);
+});
+
+test("kindle: nothing gets lost", () => {
+  const normal = write(everything()).html;
+  const { html } = writeKindle(everything());
+  const found = wordsOf(html);
+  for (const word of wordsOf(normal)) {
+    const place = found.indexOf(word);
+    assert.ok(place >= 0, word);
+    found.splice(place, 1);
+  }
+  assert.match(html, /<del>geçersiz madde<\/del>/u);
+  assert.match(html, /<span class="underline">altı çizili<\/span>/u);
+  assert.match(html, /<img src="images\/drawing-1.png" alt="Çizimdeki yazı" style="width:80%"\/>\n<figcaption>Şekil iki<\/figcaption>/u);
+  assert.match(html, /<ol class="upper-alpha" start="2">/u);
+  assert.match(html, /<p class="code">if \(a &lt;\u00a0 b\) \{<\/p>\n<p class="code">\u00a0<\/p>\n<p class="code">\u00a0{4}c\u00a0 &amp;\u00a0\u00a0 d<\/p>/u);
+  assert.match(html, /<td class="rtl" dir="rtl">مرحبا<\/td>/u);
+  assert.match(html, /<p class="caption">Tablo bir<\/p>\n<table>\n<thead>/u);
+  assert.match(html, /<sup><a id="note-1-from" href="#note-1" epub:type="noteref">1<\/a><\/sup>/u);
+  assert.match(html, /<aside id="note-1" epub:type="footnote"><p class="note"><a href="#note-1-from" epub:type="noteref">1<\/a> Notun <i>metni<\/i><\/p><\/aside>/u);
+  // A drawing that could not be painted leaves its words.
+  assert.match(writeKindle(everything(), new Map()).html, /<p class="center">\[Bu resim eklenemedi: Çizimdeki yazı\]<\/p>/u);
+});
+
+test("kindle: tables stay within Amazon's advice", () => {
+  const { html } = writeKindle(everything());
+  // Twelve columns become a list of names and values for each row; an empty cell is left out.
+  assert.match(html, /<div class="record">\n<p class="record">Sütun0 · Sütun1/u);
+  assert.match(html, /<p class="record"><b>Sütun4:<\/b> değer4<\/p>\n<p class="record"><b>Sütun6:<\/b> değer6<\/p>/u);
+
+  const rows = [[cell("Ad", { header: true }), cell("Değer", { header: true })], ...Array.from({ length: 250 }, (_, index) => index % 5 ? [cell(`s${index}`)] : [cell(`u${index}`, { rowSpan: 5 }), cell(`s${index}`)])];
+  const { root } = writeKindle([{ type: "table", caption: [run("Uzun")], rows, page: 1 }]).pages.get("part-001.xhtml");
+  const tables = [...walk(root)].filter(({ name }) => name === "table");
+  assert.equal(tables.length, 3);
+  const texts = [];
+  for (const table of tables) {
+    const lines = [...walk(table)].filter(({ name }) => name === "tr");
+    assert.ok(lines.length < 100);
+    assert.deepEqual(table.children.map(({ name }) => name), ["thead", "tbody"]);
+    assert.deepEqual(table.children[0].children[0].children.map(({ text }) => text), ["Ad", "Değer"]);
+    // Every row has both columns, also where a cell was cut in two.
+    const covered = lines.map(() => 0);
+    lines.forEach((line, index) => line.children.forEach(({ attributes, text }) => {
+      texts.push(text);
+      for (let row = 0; row < Number(attributes.rowspan ?? 1); row += 1) covered[index + row] += 1;
+    }));
+    assert.ok(covered.every(count => count === 2));
+  }
+  for (let index = 0; index < 250; index += 1) assert.equal(texts.filter(text => text === `s${index}`).length, 1);
+});
+
+test("kindle: hostile and odd tables still give a valid book", () => {
+  const odd = [[], [null, cell("<b>x", { colSpan: 5000, rowSpan: -2 })], [cell("y", { rowSpan: 99, header: true }), cell("z", { colSpan: "2" }), cell("")]];
+  const { html } = writeKindle([{ type: "table", rows: odd, page: 1 }, { type: "table", rows: [], page: 1 }, { type: "table", rows: [[], []], page: 1 }, { type: "code", lines: ["\u0000<script>"], page: 1 }]);
+  assert.match(html, /&lt;b&gt;x[\s\S]*>y<[\s\S]*>z<[\s\S]*&lt;script&gt;/u);
+  assert.doesNotMatch(html, /colspan="\d{2}/u);
+  assert.equal(codeLine("  a   b "), "\u00a0\u00a0a\u00a0\u00a0 b ");
+});
+
+test("kindle: drawings to paint are complete in themselves", () => {
+  const [model, book] = [makeModel(), makeBook(everything())];
+  const drawings = drawingsToPaint(model, book);
+  assert.deepEqual(drawings.map(({ key, page, width, height }) => ({ key, page, width, height })), [{ key: "drawing-1", page: 4, width: 136, height: 69 }]);
+  const { svg } = drawings[0];
+  assert.equal(parse(svg).name, "svg");
+  assert.match(svg, /^<svg [^>]*viewBox="9 9 102 52" width="136" height="69">/u);
+  assert.match(svg, /src:url\(data:font\/ttf;base64,/u);
+  assert.match(svg, /xlink:href="data:image\/png;base64,/u);
+  assert.match(svg, /<rect [^>]*fill="#ffffff"\/>/u);
+  assert.doesNotMatch(svg, /url\(fonts|"images\//u);
+  assert.match(previewFlow(model, book, { kindle: true, painted: paintAll(model, book) }), /<img src="data:image\/png;base64,[^"]*" alt="Çizimdeki yazı"/u);
+});
+
+test("kindle: a picture loses its transparency, not its colours", async () => {
+  const bigEndian = (bytes, offset) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(offset);
+  const size = { width: 40, height: 30, channels: 4 };
+  const picture = color => ({ ...size, data: Uint8Array.from({ length: 4800 }, (_, index) => color(index >> 2)[index & 3]) });
+  const onWhite = ([red, green, blue, alpha]) => [red, green, blue].map(value => Math.round((value * alpha + 255 * (255 - alpha)) / 255)).concat(255);
+  // Few colours, many colours, many greys: png.js packs each in its own way.
+  for (const color of [at => at % 2 ? [200, 0, 0, 0] : [0, 0, 250, 128], at => [at % 256, at % 7 * 30, at >> 3, at % 251], at => [at % 256, at % 256, at % 256, at % 251]]) {
+    const result = opaquePng(await encodePng(picture(color)));
+    const expected = await encodePng(picture(at => onWhite(color(at))));
+    assert.deepEqual(pixels(result), pixels(expected));
+    assert.deepEqual([bigEndian(result, 16), bigEndian(result, 20)], [40, 30]);
+    assert.ok([0, 2, 3].includes(result[25]));
+    assert.doesNotMatch(String.fromCharCode(...result.subarray(0, 2000)), /tRNS/u);
+  }
+  const opaque = await encodePng(picture(at => [at % 256, 0, 0, 255]));
+  assert.equal(opaquePng(opaque), opaque);
 });

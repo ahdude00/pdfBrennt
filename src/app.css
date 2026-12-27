@@ -21,15 +21,16 @@
 .ocr-stop { width: 100%; margin-top: 8px; }
 .epub-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 16px; }
 .epub-modes h3 { grid-column: 1 / -1; font-size: 14px; }
-.epub-mode { display: flex; gap: 10px; align-items: flex-start; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: white; cursor: pointer; }
-.epub-mode:hover { border-color: #c28e75; }
+.epub-mode, .epub-kindle { display: flex; gap: 10px; align-items: flex-start; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: white; cursor: pointer; }
+.epub-mode:hover, .epub-kindle:hover { border-color: #c28e75; }
 .epub-mode:has(:checked) { background: var(--orange-soft); border-color: #e9ad96; }
-.epub-mode:has(:focus-visible) { outline: 3px solid #bd571f; outline-offset: 3px; }
-.epub-mode input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--orange-ink); }
-.epub-mode input:focus-visible { outline: none; }
-.epub-mode strong { display: block; font-size: 15px; }
-.epub-mode small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.input-area[disabled] .epub-mode { cursor: default; opacity: .65; }
+.epub-mode:has(:focus-visible), .epub-kindle:has(:focus-visible) { outline: 3px solid #bd571f; outline-offset: 3px; }
+.epub-mode input, .epub-kindle input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--orange-ink); }
+.epub-mode input:focus-visible, .epub-kindle input:focus-visible { outline: none; }
+.epub-mode strong, .epub-kindle strong { display: block; font-size: 15px; }
+.epub-mode small, .epub-kindle small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.epub-kindle { margin-top: 9px; }
+.input-area[disabled] .epub-mode, .input-area[disabled] .epub-kindle { cursor: default; opacity: .65; }
 .epub-book { display: grid; gap: 12px; margin-top: 12px; }
 .epub-result { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 20px; margin-top: 18px; align-items: start; }
 .epub-result h3 { margin-bottom: 7px; font-size: 14px; }

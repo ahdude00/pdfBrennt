@@ -111,6 +111,7 @@ function accessibilityMetadata({ modes, sufficient, features, hazards = ["none"]
 }
 
 /**
+ * layout: "flow", "fixed", or "reflowable", which is "flow" and says so in the metadata.
  * documents: [{ name: "page-1.xhtml", title, body, viewport?: { width, height } }] in reading order.
  * toc hrefs: "page-1.xhtml" or "page-1.xhtml#id"; an empty toc points to the first document.
  * files: "images/…" and "fonts/…" next to the documents, so a body can use these paths as they are.
@@ -150,7 +151,7 @@ ${oneLine(author) ? `<dc:creator>${escapeXml(shorten(oneLine(author)))}</dc:crea
 ${fixed ? `<meta property="rendition:layout">pre-paginated</meta>
 <meta property="rendition:orientation">auto</meta>
 <meta property="rendition:spread">${spread ? "auto" : "none"}</meta>
-` : ""}${hasFonts ? '<meta property="ibooks:specified-fonts">true</meta>\n' : ""}${accessibilityMetadata(access)}</metadata>
+` : ""}${layout === "reflowable" ? '<meta property="rendition:layout">reflowable</meta>\n' : ""}${hasFonts ? '<meta property="ibooks:specified-fonts">true</meta>\n' : ""}${accessibilityMetadata(access)}</metadata>
 <manifest>
 ${item("nav", "nav.xhtml", "application/xhtml+xml", "nav")}${item("ncx", "toc.ncx", "application/x-dtbncx+xml")}${item("css", "style.css", "text/css")}${
   // The bodies are escaped, so this can only be a real element.

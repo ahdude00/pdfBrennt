@@ -55,10 +55,28 @@ async function sendModel(step, model) {
   if (portion.size) await step("add", { images: portion });
 }
 
+// Kindle takes drawings as pictures only. The worker cannot paint them, so they come to the page
+// one by one and go back as pictures.
+async function paintDrawings(step, wait, { createPainter, painting }) {
+  const { drawings } = await step("layout");
+  if (!drawings.length) return;
+  const painter = createPainter(drawings);
+  try {
+    for (let index = 0; index < drawings.length; index += 1) {
+      painting(index + 1, drawings.length);
+      const picture = await wait.race(painter.paint(await step("drawing", index), index));
+      await step("painted", { index, picture });
+    }
+  } finally {
+    painter.close();
+  }
+}
+
 let nextJob = 0;
 
 // `run(step, job, data)` hands one step to the worker. Uses up the pages and pictures of `model`.
-export async function makeBook(model, options, { run, signal, sent = () => {} }) {
+// `createPainter` (see raster.js) is needed for options.kindle.
+export async function makeBook(model, options, { run, signal, sent = () => {}, painting = () => {}, createPainter }) {
   const wait = untilAborted(signal);
   const job = ++nextJob;
   let finished = false;
@@ -69,6 +87,7 @@ export async function makeBook(model, options, { run, signal, sent = () => {} })
   try {
     await sendModel(step, model);
     sent();
+    if (options.kindle) await paintDrawings(step, wait, { createPainter, painting });
     const result = await step("finish", options);
     finished = true;
     return result;

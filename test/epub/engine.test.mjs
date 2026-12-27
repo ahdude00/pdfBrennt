@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { strFromU8, unzipSync } from "fflate";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { extractOptions, extractPdf } from "../../src/epub/extract.js";
+import { encodePng } from "../../src/epub/png.js";
 import { describeFixed, describeFlow, epubStep } from "../../src/epub/engine.js";
 
 const sentences = [
@@ -23,8 +24,8 @@ async function samplePdf() {
   return document.save();
 }
 
-async function sampleModel() {
-  const task = getDocument({ data: await samplePdf(), ...extractOptions, verbosity: 0 });
+async function modelOf(data) {
+  const task = getDocument({ data, ...extractOptions, verbosity: 0 });
   try {
     return await extractPdf(await task.promise, { OPS, progress: () => {} });
   } finally {
@@ -41,7 +42,7 @@ function send({ pages, images, ...rest }) {
 
 test("a book sent in portions becomes an EPUB in both modes", async () => {
   for (const mode of ["flow", "fixed"]) {
-    send(await sampleModel());
+    send(await modelOf(await samplePdf()));
     const { bytes, preview, report } = epubStep("finish", { mode, now: Date.UTC(2026, 0, 1) });
     const files = unzipSync(bytes);
     const opf = strFromU8(files[Object.keys(files).find(name => name.endsWith(".opf"))]);
@@ -56,6 +57,34 @@ test("a book sent in portions becomes an EPUB in both modes", async () => {
       for (const sentence of sentences) assert.ok(text.includes(sentence), sentence);
     }
   }
+});
+
+test("a Kindle book holds its drawings as pictures and names one that could not be painted", async () => {
+  const document = await PDFDocument.create();
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  for (const label of ["Valve", "Pump"]) {
+    const page = document.addPage([420, 595]);
+    page.drawText(sentences[0], { x: 50, y: 540, size: 11, font, maxWidth: 320, lineHeight: 15 });
+    for (const x of [80, 180, 280]) page.drawEllipse({ x, y: 380, xScale: 40, yScale: 30, borderColor: rgb(0, 0, 0.6), borderWidth: 2, color: rgb(0.8, 0.9, 1) });
+    for (const x of [120, 220]) page.drawLine({ start: { x, y: 380 }, end: { x: x + 20, y: 380 }, thickness: 2 });
+    page.drawText(label, { x: 60, y: 376, size: 10, font });
+    page.drawText(sentences[1], { x: 50, y: 250, size: 11, font, maxWidth: 320, lineHeight: 15 });
+  }
+  send(await modelOf(await document.save()));
+  const { drawings } = epubStep("layout");
+  assert.equal(drawings.length, 2);
+  const { svg } = epubStep("drawing", 0);
+  assert.match(svg, /^<svg[^>]* width="\d+" height="\d+">/);
+  assert.match(svg, /Valve/);
+  epubStep("painted", { index: 0, picture: { type: "image/png", bytes: await encodePng({ width: 2, height: 1, channels: 3, data: new Uint8Array(6) }), width: 2, height: 1 } });
+  epubStep("painted", { index: 1, picture: null });
+  const { bytes, report } = epubStep("finish", { mode: "flow", kindle: true, now: 0 });
+  const files = unzipSync(bytes);
+  const text = Object.entries(files).filter(([name]) => /\/(?!nav)[\w-]+\.xhtml$/.test(name)).map(([, file]) => strFromU8(file)).join(" ");
+  assert.doesNotMatch(text, /<svg/);
+  assert.equal(Object.keys(files).filter(name => name.endsWith(".png")).length, 1);
+  assert.match(text, /Pump/);
+  assert.deepEqual(report.checks.map(({ kind, pages }) => [kind, pages]), [["unpainted", "2"]]);
 });
 
 test("the report names what is missing, doubtful and left out", () => {

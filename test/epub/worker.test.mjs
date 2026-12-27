@@ -144,6 +144,51 @@ test("a failure ends the worker and tells the visitor what helps", async () => {
   await assert.rejects(makeBook(model(), options, { run: async () => { throw new Error(crashed); } }), { message: crashed });
 });
 
+// The page's painter, without a canvas.
+function painterFor(paint) {
+  const log = { closed: 0, sizes: null, painted: [] };
+  const createPainter = sizes => {
+    log.sizes = sizes;
+    return {
+      paint: async (drawing, index) => {
+        log.painted.push(drawing.svg);
+        return paint(drawing, index);
+      },
+      close: () => { log.closed += 1; },
+    };
+  };
+  return { log, createPainter };
+}
+
+test("the drawings of a Kindle book are painted one by one between layout and writing", async () => {
+  const sizes = [{ width: 600, height: 300 }, { width: 200, height: 100 }];
+  const answer = BookWorker.answer;
+  const received = [];
+  BookWorker.answer = message => {
+    if (message.step === "layout") return { result: { drawings: sizes } };
+    if (message.step === "drawing") return { result: { svg: `<svg>${message.data}</svg>` } };
+    if (message.step === "painted") received.push(message.data);
+    return answer(message);
+  };
+  const { log, createPainter } = painterFor((drawing, index) => index ? null : { type: "image/png" });
+  const progress = [];
+  await makeBook(model(), { ...options, mode: "flow", kindle: true }, { run, createPainter, painting: (...counts) => progress.push(counts) });
+  assert.deepEqual(BookWorker.all[0].steps, ["start", "add", "layout", "drawing", "painted", "drawing", "painted", "finish"]);
+  assert.deepEqual(received, [{ index: 0, picture: { type: "image/png" } }, { index: 1, picture: null }]);
+  assert.deepEqual([log.sizes, log.painted, log.closed], [sizes, ["<svg>0</svg>", "<svg>1</svg>"], 1]);
+  assert.deepEqual(progress, [[1, 2], [2, 2]]);
+});
+
+test("a stop while a drawing is painted ends everything", async () => {
+  const answer = BookWorker.answer;
+  BookWorker.answer = message => message.step === "layout" ? { result: { drawings: [{ width: 1, height: 1 }, { width: 1, height: 1 }] } } : answer(message);
+  const stop = new AbortController();
+  const { log, createPainter } = painterFor(() => new Promise(() => { stop.abort(); }));
+  await assert.rejects(makeBook(model(), { ...options, mode: "flow", kindle: true }, { run, signal: stop.signal, createPainter }), /durduruldu/);
+  await tick();
+  assert.deepEqual([log.painted.length, log.closed, BookWorker.all[0].ended], [1, 1, true]);
+});
+
 test("without nested workers the book is made in the same worker, also after a stop", async () => {
   const { run: runHere } = await startPdfWorker("flat", null);
   const make = signal => makeBook(model(2), options, { run: runHere, signal });

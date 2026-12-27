@@ -104,7 +104,9 @@ Tarafsız sonuç ilk ölçümdür. Ondan sonra düzen çözümleme, bu belgelerd
 
 Bilinen sınırlar: formüller ve cümle içindeki kesirler, çizgisiz tablolar, dergi gibi karmaşık sayfalar ve taranmış sayfalardaki tablolar bozulabilir. Taramalarda imza ve resimler yalnızca **Düzeni koru** ile korunur.
 
-Fiziksel telefonda, iOS Safari’de, e-kitap okuyucularda ve Kindle’a gönderme hizmetinde deneme bekliyor.
+**Kindle’da okuyacağım** seçeneği, “Rahat oku” ile hazırlanan bir kitabın Kindle’da küçük ve ayarlanamayan yazıyla açıldığı bildirildiği için eklendi. Amazon’un yayın kuralları SVG içinde yazıya izin vermez. Bu seçenekte `src/epub/engine.js` önce düzeni çıkarır, `src/epub/raster.js` çizimleri sayfada tek tek PNG’ye boyar (300 dpi okuyucu için, resim ve kitap başına piksel sınırıyla), ardından kitap yazılır. Boyanamayan çizim sayfa numarasıyla raporlanır.
+
+Bu seçeneğin Kindle’da, dönüşümün fiziksel telefonda, iOS Safari’de ve e-kitap okuyucularda denenmesi bekliyor.
 
 ## Uygulama sırası
 
