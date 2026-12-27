@@ -3,11 +3,10 @@
 import { escapeHtml, icon } from "./ui.js";
 
 export const news = {
-  id: "2026-12-ocr",
-  text: "Taranmış PDF’lerde arama yapın, Office dosyalarını PDF’ye dönüştürün.",
+  id: "2026-12-epub",
+  text: "PDF’lerinizi telefonda rahat okunan e-kitaplara çevirin.",
   links: [
-    { label: "Metin tanıma", route: "ocr" },
-    { label: "Office’ten PDF’ye", route: "donustur", kind: "word" },
+    { label: "PDF’den EPUB’a", route: "epub" },
   ],
 };
 const storageKey = "pdfbrennt-duyuru";

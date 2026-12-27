@@ -1,0 +1,214 @@
+// Sorts what is painted besides text: pictures, drawings, table lines, frames, bullets, rules, decoration.
+import { findGrid } from "./grid.js";
+import { describe, textOf } from "./segments.js";
+import { readLines, thinLimit } from "./shapes.js";
+import { captionStart } from "./text.js";
+import { centerY, groupBoxes, height, holds, near, overlapX, overlapY, unionAll, width } from "./util.js";
+
+const area = box => Math.max(0, width(box)) * Math.max(0, height(box));
+
+function isPageBackground(item, page) {
+  const share = area(item.box) / (page.width * page.height);
+  return share > 0.82 || (width(item.box) > page.width * 0.93 && height(item.box) > page.height * 0.8);
+}
+
+const isWhite = color => /^(#fff|#ffffff|white|rgb\(255, ?255, ?255\))$/i.test(color || "");
+
+// A line drawn under, through or over the words of one line of text.
+function decoratesText(line, segments) {
+  return segments.some(segment => line.box[0] >= segment.box[0] - segment.size && line.box[2] <= segment.box[2] + segment.size &&
+    overlapX(line.box, segment.box) > width(line.box) * 0.8 &&
+    centerY(line.box) > segment.base - segment.size * 0.75 && centerY(line.box) < segment.base + segment.size * 0.34);
+}
+
+// A coloured strip behind the words of one line, such as a marker pen.
+function highlightsText(item, segments, size) {
+  if (!item.fill || height(item.box) > size * 2.2) return false;
+  const inside = segments.filter(segment => holds(item.box, segment.box, 0) || overlapX(item.box, segment.box) > width(item.box) * 0.7 && overlapY(item.box, segment.box) > height(segment.box) * 0.6);
+  return inside.length > 0 && Math.abs(inside[0].box[3] - inside[0].box[1] - height(item.box)) < size * 0.75 &&
+    unionAll(inside.map(segment => segment.box))[2] >= item.box[2] - size && unionAll(inside.map(segment => segment.box))[0] <= item.box[0] + size;
+}
+
+// Whether the text in an area reads like running text and not like labels.
+export function isRunningText(segments, box) {
+  const wide = segments.filter(segment => width(segment.box) > width(box) * 0.55 && textOf(segment).split(" ").length > 4);
+  return wide.length >= 3 && wide.length >= segments.length * 0.5;
+}
+
+// Whether all lines of a cluster run along its outline, or around the text in it.
+function isFrame(items, box, segments) {
+  if (items.some(item => item.type === "image")) return false;
+  const slack = Math.max(4, Math.min(width(box), height(box)) * 0.04);
+  const atEdge = part => part[0] > box[2] - slack || part[2] < box[0] + slack || part[1] > box[3] - slack || part[3] < box[1] + slack;
+  return items.every(item => {
+    if (atEdge(item.box) || isWhite(item.fill)) return true;
+    const lines = readLines(item);
+    const covers = area(item.box) > area(box) * 0.8;
+    if (covers && !lines.other) return lines.level.length + lines.upright.length <= 8;
+    return covers && segments.length > 0 && items.length <= 3;
+  });
+}
+
+function toRule(item) {
+  const [w, h] = [width(item.box), height(item.box)];
+  if (h <= thinLimit && w > h * 3) return "level";
+  if (w <= thinLimit && h > w * 3) return "upright";
+  return null;
+}
+
+export function sortGraphics(page, segments, size) {
+  const result = { figures: [], grids: [], rules: [], frames: [], bullets: [], backdrops: 0 };
+  const graphics = page.items.filter(item => item.type !== "text" && item.box[2] > 0 && item.box[3] > 0 && item.box[0] < page.width && item.box[1] < page.height);
+  const parts = [];
+  const quiet = [];
+  for (const item of graphics) {
+    if (item.type === "path") {
+      if (!item.fill && !item.stroke) continue;
+      if (isPageBackground(item, page)) continue;
+      if (isWhite(item.fill) && !item.stroke) {
+        quiet.push(item);
+        continue;
+      }
+      if (toRule(item) === "level" && decoratesText(item, segments)) {
+        quiet.push(item);
+        continue;
+      }
+    } else if (width(item.box) < 1.5 || height(item.box) < 1.5) {
+      quiet.push(item);
+      continue;
+    }
+    parts.push(item);
+  }
+  const clusters = groupBoxes(parts.map(item => item.box), size * 0.3).map(indexes => {
+    const items = indexes.sort((a, b) => a - b).map(index => parts[index]);
+    return { items, box: unionAll(items.map(item => item.box)) };
+  });
+  const drawings = [];
+  const inside = box => segments.filter(segment => !segment.used && holds(box, segment.box));
+  for (const cluster of clusters) {
+    const { items, box } = cluster;
+    const [w, h] = [width(box), height(box)];
+    const only = items.length === 1 ? items[0] : null;
+    if (items.every(item => item.type === "path")) {
+      if (h <= thinLimit * 1.6 && w > h * 3) {
+        result.rules.push({ box, items, direction: "level" });
+        continue;
+      }
+      if (w <= thinLimit * 1.6 && h > w * 3) {
+        result.rules.push({ box, items, direction: "upright" });
+        continue;
+      }
+      const words = inside(box);
+      if (w < size * 0.95 && h < size * 0.95 && !words.length) {
+        result.bullets.push({ box, items });
+        continue;
+      }
+      if (only && highlightsText(only, segments, size)) continue;
+      const lines = items.map(readLines).reduce((all, next) => ({ level: all.level.concat(next.level), upright: all.upright.concat(next.upright),
+        rectangles: all.rectangles.concat(next.rectangles), other: all.other + next.other }), { level: [], upright: [], rectangles: [], other: 0 });
+      const strokes = lines.level.length + lines.upright.length;
+      if (words.length && lines.other <= strokes * 0.05 + 8) {
+        const grid = findGrid(lines, words, size);
+        const filled = grid ? grid.cells.filter(cell => cell.segments.length).length : 0;
+        if (grid && filled >= 2 && filled >= grid.cells.length * 0.25) {
+          words.forEach(segment => { segment.used = "table"; });
+          result.grids.push({ grid, box, items });
+          continue;
+        }
+      }
+      if (isFrame(items, box, words)) {
+        if (words.length) {
+          result.frames.push({ box, items, segments: words });
+          continue;
+        }
+      }
+      if (!words.length && items.length <= 2 && items.every(item => { const read = readLines(item); return !read.other && read.rectangles.length <= 1; }) &&
+        (h < size * 0.9 || w < size * 0.9)) continue;
+    }
+    drawings.push(cluster);
+  }
+  growDrawings(drawings, segments, size, page, result);
+  for (const drawing of drawings) {
+    // White areas hide things in a drawing, so they come along in their old place.
+    const members = new Set(drawing.items);
+    for (const item of quiet) if (holds(drawing.box, item.box, 0) && area(item.box) <= area(drawing.box) * 1.1) members.add(item);
+    drawing.items = graphics.filter(item => members.has(item));
+    result.figures.push(drawing);
+  }
+  return result;
+}
+
+const flowing = (segment, segments, size) => segments.some(other => other !== segment && !other.used &&
+  Math.abs(other.size - segment.size) < size * 0.1 && Math.abs(other.base - segment.base) < segment.size * 2 && Math.abs(other.base - segment.base) > segment.size * 0.8 &&
+  overlapX(other.box, segment.box) > Math.min(width(other.box), width(segment.box)) * 0.7 && width(other.box) > size * 14);
+
+// Adds the labels in and around a drawing and joins drawings that belong together.
+function growDrawings(drawings, segments, size, page, result) {
+  const isPicture = drawing => drawing.items.length === 1 && drawing.items[0].type === "image";
+  for (const drawing of drawings) drawing.segments = [];
+  const take = (drawing, segment) => {
+    segment.used = "drawing";
+    drawing.segments.push(segment);
+    drawing.box = unionAll([drawing.box, segment.box]);
+  };
+  for (const drawing of [...drawings]) {
+    const words = segments.filter(segment => !segment.used && holds(drawing.box, segment.box, 0));
+    if (!words.length) continue;
+    if (isRunningText(words, drawing.box) || (isPicture(drawing) && area(drawing.box) > page.width * page.height * 0.6)) {
+      // Text that runs over a picture or an ornament is read as text.
+      drawing.behindText = true;
+      result.backdrops += 1;
+      if (!drawing.items.some(item => item.type === "image")) drawings.splice(drawings.indexOf(drawing), 1);
+      continue;
+    }
+    for (const segment of words) take(drawing, segment);
+  }
+  for (let round = 0; round < 6; round += 1) {
+    let changed = false;
+    for (const drawing of drawings) {
+      if (drawing.behindText || (isPicture(drawing) && !drawing.segments.length)) continue;
+      for (const segment of segments) {
+        if (segment.used || !near(drawing.box, segment.box, size * 0.9, size * 0.75)) continue;
+        const text = textOf(segment);
+        if (captionStart.test(text) || width(segment.box) > Math.max(size * 12, width(drawing.box) * 0.5)) continue;
+        if (segment.size > size * 1.15 || (segment.size > size * 0.97 && !describe(segment).mono && flowing(segment, segments, size))) continue;
+        // Beside a drawing only short labels belong to it, not the start of a line of text.
+        const besideOnly = overlapY(drawing.box, segment.box) > height(segment.box) * 0.5;
+        if (!besideOnly && overlapX(drawing.box, segment.box) < width(segment.box) * 0.5) continue;
+        if (segments.some(other => !other.used && other !== segment && Math.abs(other.base - segment.base) < 1 && Math.abs(other.box[0] - segment.box[2]) < size * 1.6 && width(other.box) > size * 8)) continue;
+        if (flowing(segment, segments, size)) continue;
+        take(drawing, segment);
+        changed = true;
+      }
+    }
+    // Parts of one drawing lie close to each other with nothing but labels between them.
+    for (let first = 0; first < drawings.length; first += 1) {
+      for (let second = first + 1; second < drawings.length; second += 1) {
+        const [a, b] = [drawings[first], drawings[second]];
+        if (a.behindText || b.behindText) continue;
+        const pictures = Number(isPicture(a)) + Number(isPicture(b));
+        const reach = pictures ? 0.5 : size * 1.6;
+        if (!near(a.box, b.box, reach)) continue;
+        if (pictures && !(overlapX(a.box, b.box) > 1 && overlapY(a.box, b.box) > 1) && !stripes(a, b)) continue;
+        const joined = unionAll([a.box, b.box]);
+        if (segments.some(segment => !segment.used && holds(joined, segment.box, 0) && (captionStart.test(textOf(segment)) || width(segment.box) > size * 12))) continue;
+        a.items = [...a.items, ...b.items];
+        a.segments = [...a.segments, ...b.segments];
+        a.box = joined;
+        for (const segment of segments) if (!segment.used && holds(joined, segment.box, 0)) take(a, segment);
+        drawings.splice(second, 1);
+        second -= 1;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+}
+
+// One picture that was cut into strips or tiles.
+function stripes(a, b) {
+  const sameColumn = Math.abs(a.box[0] - b.box[0]) < 1 && Math.abs(a.box[2] - b.box[2]) < 1;
+  const sameRow = Math.abs(a.box[1] - b.box[1]) < 1 && Math.abs(a.box[3] - b.box[3]) < 1;
+  return (sameColumn && Math.abs(overlapY(a.box, b.box)) < 0.6) || (sameRow && Math.abs(overlapX(a.box, b.box)) < 0.6);
+}
+

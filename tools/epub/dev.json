@@ -1,0 +1,13 @@
+{
+ "set": "dev",
+ "docs": [
+  {"id": "r-intro", "heads": {"top": 65}, "pdf": "r-doc-pdf:usr/share/R/doc/manual/R-intro.pdf", "html": ["r-doc-html:usr/share/R/doc/manual/R-intro.html"], "language": "en", "made": "Texinfo, pdfTeX"},
+  {"id": "r-faq", "heads": {"top": 65}, "pdf": "r-doc-pdf:usr/share/R/doc/manual/R-FAQ.pdf", "html": ["r-doc-html:usr/share/R/doc/manual/R-FAQ.html"], "language": "en", "made": "Texinfo, pdfTeX"},
+  {"id": "maint-es", "heads": {"top": 50}, "pdf": "maint-guide-es:usr/share/doc/maint-guide-es/maint-guide.es.pdf", "html": ["maint-guide-es:usr/share/doc/maint-guide-es/html/index.es.html"], "follow": true, "language": "es", "made": "DocBook, dblatex, XeTeX"},
+  {"id": "ctsim", "heads": {"top": 108}, "pdf": "ctsim-doc:usr/share/doc/ctsim/ctsim.pdf", "html": ["ctsim-doc:usr/share/doc/ctsim/html/ctsim[0-9]*.html"], "skip": ["//a[@href]/b", "/html/body/center[1]"], "language": "en", "made": "LaTeX, dvipdfm"},
+  {"id": "xotcl", "heads": {"top": 52, "bottom": 745}, "pdf": "xotcl-doc:usr/share/doc/xotcl-doc/readings/tutorial.pdf", "html": ["xotcl-doc:usr/share/doc/xotcl-doc/readings/tutorial.html"], "language": "en", "made": "HTMLDOC"},
+  {"id": "parallel", "heads": {"top": 74, "bottom": 772}, "pdf": "parallel:usr/share/doc/parallel/parallel_tutorial.pdf", "html": ["parallel:usr/share/doc/parallel/parallel_tutorial.html"], "language": "en", "made": "pod2pdf"},
+  {"id": "zemberek", "pdf": "libzemberek-java-doc:usr/share/doc/libzemberek-java-doc/zemberek.pdf", "language": "tr", "made": "OpenOffice.org Writer"},
+  {"id": "bdb", "pdf": "db5.3-doc:usr/share/doc/db5.3-doc/programmer_reference/bdb_usenix.pdf", "language": "en", "made": "troff, two columns, Apple pstopdf"}
+ ]
+}

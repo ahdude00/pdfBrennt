@@ -6,10 +6,11 @@ Telefon ve bilgisayarda tarayıcıdan açılan bir PDF araç kutusu. Ana sayfada
 
 | Ekran | Akış |
 | --- | --- |
-| **Ana sayfa** | En üstte PDF Dönüştür, PDF Birleştir ve PDF Ayır. Devamında sıkıştırma, sayfa düzenleme, PDF’den görsel alma, filigran, sayfa numaralandırma, OCR ve şifreleme araçları. Masaüstünde kart ızgarası, telefonda dokunmaya uygun kartlar. |
+| **Ana sayfa** | En üstte PDF Dönüştür, PDF Birleştir ve PDF Ayır. Devamında sıkıştırma, sayfa düzenleme, PDF’den görsel alma, PDF’den EPUB’a dönüşüm, filigran, sayfa numaralandırma, OCR ve şifreleme araçları. Masaüstünde kart ızgarası, telefonda dokunmaya uygun kartlar. |
 | **PDF Dönüştür** | PNG, JPEG veya TIFF seç → sayfa boyutunu belirle → PDF’yi önizle ve indir. UDF sekmesinde bir UYAP belgesi seç → PDF’yi önizle ve indir. Word, Excel ve PowerPoint sekmelerinde DOCX, XLSX veya PPTX dosyaları seç → PDF’yi önizle ve indir. |
 | **PDF Birleştir** | En az iki PDF ekle → dosyaları sürükleyerek veya yukarı/aşağı düğmeleriyle sırala → her satırda **Tüm sayfalar** ya da **Sayfa aralığı** seç → toplam sayfa sayısını gör → birleştir. Örneğin `1-3, 7` dört sayfayı alır. Geçersiz aralık ilgili satırda gösterilir. |
 | **PDF Ayır** | Bir PDF aç → küçük resimlerden veya aralık alanından sayfaları seç → seçilenleri tek PDF’ye al, her aralıktan ayrı bir PDF üret veya her sayfayı ayrı çıkar. Birden fazla çıktı ZIP ile birlikte indirilebilir. |
+| **PDF’den EPUB’a** | Bir PDF seç → **Rahat oku** ya da **Düzeni koru** seçeneğini belirle → dönüştür → kitabın başını ve raporu incele → EPUB’u indir. Taranmış PDF’de aynı düğme önce yazıları tanır. |
 
 Telefon ekranında dosya seçme düğmesi her zaman görünür. Birleştirme sırası dokunarak ve klavyeyle de değiştirilebilir. Dosya başına durum, hata ve sonuç eylemleri aynı ekranda kalır.
 
@@ -81,13 +82,26 @@ Tesseract ve PP-OCRv6, dokuz farklı kalitede 27 sentetik Türkçe tarama üzeri
 
 `src/ocr/recognize.js` sayfaları PDF.js ile çizer ve okutur, `src/ocr/text-layer.js` kelimeleri sayfaya çizilmeyen metin (`Tr 3`) olarak yazar. Gerçek taramalarla, fiziksel telefonda ve iOS Safari’de deneme bekliyor.
 
+### PDF’den EPUB’a — uygulandı
+
+Ekran iki çıktı sunar. **Rahat oku** yeniden akan, **Düzeni koru** sayfa düzeni sabit bir EPUB 3 üretir. Sayfaların fotoğrafı çekilmez. İki yolda da metin gerçek metin, çizimler SVG olarak kalır.
+
+- `src/epub/extract.js` PDF’yi PDF.js ile sayfada, parça parça okur: yazılar, çizimler, resimler, yazı tipleri, bağlantılar ve varsa belge yapısı.
+- `src/epub/layout` okuma sırasını, başlıkları, paragrafları, listeleri, tabloları, notları ve yinelenen üstbilgi ile altbilgileri bulur. `src/epub/audit.js` yerleştirilen kelime ve resimleri kaynakla karşılaştırır; eksik kalan her öğe sayfa numarasıyla rapora girer.
+- `src/epub/flow.js`, `src/epub/fixed.js` ve `src/epub/package.js` EPUB dosyasını yazar. Dönüşüm ekranı `src/epub/convert.js`, worker tarafı `src/epub/engine.js` içindedir. Okunan sayfalar worker’a parçalar halinde gönderilir, **Durdur** kaynak belgeyi kapatır ve worker’daki kitabı bırakır.
+- Metin içermeyen sayfalar seçimde bulunur ve mevcut metin tanıma (`src/ocr/recognize.js`) dönüşümden önce çalıştırılır.
+
+TODO (ana oturum): ölçülen kalite sayılarını buraya ekle (belgeler, paragraf, başlık, üstbilgi ve kelime oranları, ölçüm yöntemi ve tarih).
+
+Fiziksel telefonda, iOS Safari’de, e-kitap okuyucularda ve Kindle’a gönderme hizmetinde deneme bekliyor.
+
 ## Uygulama sırası
 
 1. **Tasarım prototipi.** Ana sayfa, dönüştürme, birleştirme ve ayırma akışlarını masaüstünde ve telefonda örnek dosyalarla gözden geçir.
 2. **İlk çalışan sürüm ve ücretsiz yayın.** PNG/JPEG → PDF, PDF Birleştir ve PDF Ayır. Önizleme, geçerli sayfa aralıkları, dokunmatik sıralama ve indirme davranışlarını iOS Safari, Android Chrome ve masaüstü tarayıcılarda doğrula. GitHub Actions ile GitHub Pages’e yayın akışını hazırla.
 3. **Office ve UDF doğrulaması.** Tarayıcıda çalışan dönüştürücü adaylarını referans belgelerle ve mobil cihazlarda dene. Kalite ve cihaz uyumluluğu doğrulanan biçimleri aç. Diğer biçimler için kaynak uygulamada PDF dışa aktarma yolunu göster.
 4. **PDF düzenleme.** Aşağıdaki planla sayfa düzenleyiciyi çıkar. Ardından sayfa içi düzenleme araçlarını ekle.
-5. **Diğer PDF araçları.** PDF’den PNG/JPEG alma uygulandı. Metin tanıma (OCR) uygulandı. Sıkıştırma ve parola ile PDF şifreleme sonraki araçlar arasında.
+5. **Diğer PDF araçları.** PDF’den PNG/JPEG alma uygulandı. Metin tanıma (OCR) uygulandı. PDF’den EPUB’a dönüşüm uygulandı. Sıkıştırma ve parola ile PDF şifreleme sonraki araçlar arasında.
 
 ## PDF düzenleme uygulama planı
 

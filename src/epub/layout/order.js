@@ -1,0 +1,154 @@
+// The order in which the parts of a page are read: columns from left to right, full-width parts
+// between them, narrow notes in the margin after the text beside them.
+// A part is { box, base, size, words?, segment? } for text and { box, figure } for anything else.
+import { centerX, clusterValues, height, median, overlapY, unionAll, width } from "./util.js";
+
+const isText = part => !!part.segment;
+
+// Rough count of the printed lines in a set of parts.
+function countRows(parts) {
+  let rows = 0;
+  let last = -Infinity;
+  for (const part of [...parts].sort((a, b) => a.base - b.base)) {
+    if (part.base - last > part.size * 0.6) {
+      rows += 1;
+      last = part.base;
+    }
+  }
+  return rows;
+}
+
+const top = parts => Math.min(...parts.map(part => part.box[1]));
+const bottom = parts => Math.max(...parts.map(part => part.box[3]));
+const within = (parts, from, to) => parts.filter(part => part.box[3] > from && part.box[1] < to);
+
+// Judges the two sides of a white strip: "columns", "aside-left", "aside-right" or null.
+function judge(left, right, size) {
+  const [leftText, rightText] = [left.filter(isText), right.filter(isText)];
+  if (leftText.length < 2 || rightText.length < 2) return null;
+  const from = Math.max(top(left), top(right));
+  const to = Math.min(bottom(left), bottom(right));
+  if (to - from < size * 2.2) return null;
+  const [leftRows, rightRows] = [countRows(within(leftText, from, to)), countRows(within(rightText, from, to))];
+  const describe = parts => {
+    const box = unionAll(parts.map(part => part.box));
+    const widths = parts.map(part => width(part.box));
+    return { width: width(box), fill: median(widths) / Math.max(1, width(box)), size: median(parts.map(part => part.size)) };
+  };
+  const [l, r] = [describe(leftText), describe(rightText)];
+  const [totalLeft, totalRight] = [countRows(leftText), countRows(rightText)];
+  const wide = Math.max(l.width, r.width);
+  // Notes in the margin are set small and leave the main text unbroken.
+  if (l.width < r.width * 0.55 && l.size < r.size * 0.93 && totalRight >= totalLeft && l.width > size * 2.5) return "aside-left";
+  if (r.width < l.width * 0.55 && r.size < l.size * 0.93 && totalLeft >= totalRight && r.width > size * 2.5) return "aside-right";
+  if (leftRows < 3 || rightRows < 3) return null;
+  if (l.width < size * 7 || r.width < size * 7) return null;
+  if (Math.min(l.width, r.width) < wide * 0.4 && Math.min(leftRows, rightRows) < Math.max(leftRows, rightRows) * 0.6) return null;
+  // Labels with explanations beside them are read row by row.
+  const starts = within(rightText, from, to).filter(part => leftText.some(other => Math.abs(other.base - part.base) < size * 0.2)).length;
+  if (leftRows < rightRows * 0.5 && starts >= leftRows * 0.7 && l.width < r.width * 0.75) return null;
+  if (leftRows < rightRows * 0.85 && starts >= leftRows * 0.95 && l.width < r.width * 0.6) return null;
+  return "columns";
+}
+
+// Finds the strips of white that part the text into columns.
+function findStrip(parts, size) {
+  const texts = parts.filter(isText);
+  if (texts.length < 4) return null;
+  const minimum = size * 0.75;
+  const edges = clusterValues(texts.map(part => part.box[0]), size * 0.3);
+  const region = unionAll(parts.map(part => part.box));
+  let best = null;
+  for (const edge of edges) {
+    if (edge < region[0] + size * 2.5) continue;
+    const strip = [edge - minimum, edge - size * 0.25];
+    const crossing = parts.filter(part => part.box[0] < strip[0] + 0.1 && part.box[2] > strip[0] + 0.1 || part.box[0] >= strip[0] + 0.1 && part.box[0] < strip[1]);
+    const walls = [...crossing.map(part => [part.box[1], part.box[3]]), [region[3] + 1, region[3] + 2]].sort((a, b) => a[0] - b[0]);
+    let from = region[1] - 1;
+    for (const [start, end] of walls) {
+      if (start - from > size * 2.5) {
+        const zone = parts.filter(part => !crossing.includes(part) && (part.box[1] + part.box[3]) / 2 > from && (part.box[1] + part.box[3]) / 2 < start);
+        const left = zone.filter(part => part.box[2] <= strip[0] + 0.1);
+        const right = zone.filter(part => part.box[0] >= strip[1]);
+        const kind = left.length && right.length ? judge(left, right, size) : null;
+        if (kind) {
+          const tall = Math.min(bottom(left), bottom(right)) - Math.max(top(left), top(right));
+          const score = tall * (kind === "columns" ? 1 : 0.6);
+          if (!best || score > best.score * 1.05) best = { score, kind, left, right, from, to: start, edge };
+        }
+      }
+      from = Math.max(from, end);
+    }
+  }
+  return best;
+}
+
+const looksLikeHeading = (part, size) => isText(part) && (part.size > size * 1.1 || part.bold);
+
+// A short heading over two columns stands on one side only, but does not belong to that column.
+function findCut(strip, size) {
+  const { left, right } = strip;
+  const pitch = size * 1.25;
+  const sorted = [...left].sort((a, b) => a.box[1] - b.box[1]);
+  const rightTop = top(right);
+  const rightBottom = bottom(right);
+  for (let index = 0; index < sorted.length; index += 1) {
+    const part = sorted[index];
+    const above = sorted.slice(0, index);
+    const gapAbove = above.length ? part.box[1] - bottom(above) : Infinity;
+    if (!looksLikeHeading(part, size)) {
+      // Text that goes on under both columns after a clear gap.
+      if (above.length > 2 && gapAbove > pitch * 0.8 && part.box[1] > rightBottom && Math.abs(bottom(above) - rightBottom) < pitch * 1.5) return part.box[1];
+      continue;
+    }
+    const clear = !within(right, part.box[1] - size * 0.3, part.box[3] + size * 0.2).length;
+    if (!clear) continue;
+    if (part.box[3] <= rightTop) return index === 0 && sorted[1] ? { above: part } : part.box[1];
+    if (gapAbove < size * 0.5) continue;
+    const before = right.filter(other => other.box[3] <= part.box[1] + 1);
+    if (before.length && Math.abs(bottom(above.length ? above : [part]) - bottom(before)) < pitch * 1.6) return part.box[1];
+  }
+  return null;
+}
+
+// Returns leaves in reading order: { parts, box, aside? }.
+export function readingOrder(parts, size, depth = 0) {
+  if (!parts.length) return [];
+  const strip = depth < 12 ? findStrip(parts, size) : null;
+  if (!strip) return [{ parts, box: unionAll(parts.map(part => part.box)) }];
+  const middle = part => (part.box[1] + part.box[3]) / 2;
+  const own = new Set([...strip.left, ...strip.right]);
+  const rest = parts.filter(part => !own.has(part));
+  let above = rest.filter(part => middle(part) <= (strip.from + strip.to) / 2);
+  let below = rest.filter(part => middle(part) > (strip.from + strip.to) / 2);
+  let { left, right } = strip;
+  const cut = strip.kind === "columns" ? findCut(strip, size) : null;
+  if (cut?.above) {
+    above = [...above, cut.above];
+    left = left.filter(part => part !== cut.above);
+  } else if (cut !== null) {
+    const all = [...left, ...right];
+    const [upper, lower] = [all.filter(part => part.box[1] < cut - 0.01), all.filter(part => part.box[1] >= cut - 0.01)];
+    if (upper.length && lower.length) {
+      return [...readingOrder([...above, ...upper], size, depth + 1), ...readingOrder([...lower, ...below], size, depth + 1)];
+    }
+  }
+  if (strip.kind !== "columns") {
+    const side = strip.kind === "aside-left" ? left : right;
+    const main = strip.kind === "aside-left" ? right : left;
+    const flow = readingOrder([...above, ...main, ...below], size, depth + 1);
+    return [...flow, { parts: side, box: unionAll(side.map(part => part.box)), aside: true }];
+  }
+  return [...readingOrder(above, size, depth + 1), ...readingOrder(left, size, depth + 1),
+    ...readingOrder(right, size, depth + 1), ...readingOrder(below, size, depth + 1)];
+}
+
+// How often the order jumps back up inside one stretch. High values mean that nothing was understood.
+export function jumps(parts) {
+  let count = 0;
+  for (let index = 1; index < parts.length; index += 1) {
+    const [before, after] = [parts[index - 1], parts[index]];
+    if (after.box[3] < before.box[1] - height(before.box) && centerX(after.box) < before.box[2] && overlapY(before.box, after.box) < 0) count += 1;
+  }
+  return count;
+}

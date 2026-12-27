@@ -22,6 +22,7 @@ const icons = {
   cross: '<path d="M12 3v18M3 12h18m-3 0h5"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
+  book: '<path d="M12 6.5C10 5 7 4.5 3 5v14c4-.5 7 0 9 1.5 2-1.5 5-2 9-1.5V5c-4-.5-7 0-9 1.5Z"/><path d="M12 6.5v14"/>',
   file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6m-6 4h6"/>',
 };
 
@@ -32,6 +33,7 @@ export const catalog = [
   { id: "sikistir", label: "PDF Sıkıştır", icon: "compress", color: "amber", group: "Düzenle", detail: "PDF boyutunu küçültün ve çıktı kalitesini seçin.", plan: "Çıktı kalitesini bir önizlemede değerlendirin. İndirmeden önce sayfa sayısını ve dosya boyutunu karşılaştırın." },
   { id: "sayfalar", label: "Sayfaları Düzenle", icon: "arrange", color: "teal", group: "Düzenle", detail: "Sayfaları döndürün, silin veya yeniden sıralayın." },
   { id: "gorsel", label: "PDF’den Görsel Al", icon: "picture", color: "blue", group: "Dönüştür", detail: "PDF sayfalarını PNG veya JPEG olarak dışa aktarın.", keywords: "jpg resim görsel dpi" },
+  { id: "epub", label: "PDF’den EPUB’a", icon: "book", color: "teal", group: "Dönüştür", detail: "PDF’yi telefonda ve e-kitap okuyucuda rahat okunan bir e-kitaba çevirin.", keywords: "epub e-kitap ekitap ebook kitap kindle kobo okuyucu dönüştür" },
   { id: "filigran", label: "Filigran Ekle", icon: "watermark", color: "violet", group: "Düzenle", detail: "Sayfaların üzerine metin veya görsel filigran ekleyin.", plan: "Filigranın konumunu ve saydamlığını ayarlayın, uygulanacağı sayfaları seçin." },
   { id: "numara", label: "Sayfa Numaralandır", icon: "numbers", color: "amber", group: "Düzenle", detail: "Sayfa numaralarının yerini ve başlangıcını belirleyin.", plan: "Numaranın yerini, başlangıç değerini ve sayfa aralığını seçin. Yerleşimi önizlemede kontrol edin." },
   { id: "ocr", label: "Metin Tanıma (OCR)", icon: "ocr", color: "rose", group: "Dönüştür", detail: "Taranmış PDF’lerde Ctrl+F ile arama yapın, metin seçip kopyalayın.", keywords: "tarama taranmış arama ara ctrl f metin katmanı yazı oku" },
