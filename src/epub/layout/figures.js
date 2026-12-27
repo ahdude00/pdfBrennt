@@ -129,7 +129,8 @@ export function findFormulas(segments, rules, { math, big }, size) {
     if (!parts.some(isMath) && !parts.every(segment => width(segment.box) < size * 8)) continue;
     seeds.push({ box: unionAll([rule.box, ...parts.map(segment => segment.box)]), rules: [rule], parts });
   }
-  for (const segment of free()) if (segment.items.some(item => big.has(item.font))) seeds.push({ box: [...reachOf(segment)], rules: [], parts: [segment] });
+  const large = segment => segment.items.some(item => big.has(item.font)) || /[∫∬∮∑∏√⎛-⎿]/u.test(textOf(segment));
+  for (const segment of free()) if (large(segment)) seeds.push({ box: [...reachOf(segment)], rules: [], parts: [segment] });
   for (const seed of seeds) {
     if (seed.parts.some(segment => segment.used)) continue;
     let { box } = seed;
@@ -140,8 +141,9 @@ export function findFormulas(segments, rules, { math, big }, size) {
         if (members.has(segment)) continue;
         const beside = overlapY(segment.box, box) > Math.min(height(segment.box), height(box)) * 0.35 && near(segment.box, box, size * 4, 0);
         const touching = isMath(segment) && isWordy(segment, math) < 2 && near(segment.box, box, size * 0.5, size * 0.1);
+        const small = segment.size < size * 0.87 && textOf(segment).length < 8 && near(segment.box, box, size * 0.2, size * 0.35);
         const counter = overlapY(segment.box, box) > height(segment.box) * 0.5 && /^\s*[([]\p{L}?\.?\d+([.\-–]\d+)*[a-z]?[)\]]\s*$/u.test(textOf(segment)) && segment.box[0] > box[2];
-        if (!beside && !touching && !counter) continue;
+        if (!beside && !touching && !small && !counter) continue;
         members.add(segment);
         box = unionAll([box, reachOf(segment)]);
         changed = true;
@@ -177,6 +179,9 @@ export function drawingParts(figure, page) {
   return page.items.filter(item => members.has(item));
 }
 
+// Patterns and masks hold pictures as well.
+const imageNames = item => [...(item.type === "image" ? [item.name] : []), ...[...item.svg.matchAll(/href="images\/([^"#?]+)"/g)].map(([, name]) => name)];
+
 export function figureBlock(figure, sheet, column, caption) {
   const { page } = sheet;
   const items = drawingParts(figure, sheet.source);
@@ -190,7 +195,7 @@ export function figureBlock(figure, sheet, column, caption) {
   const area = [Math.max(0, box[0] - margin), Math.max(0, box[1] - margin), Math.min(page.width, box[2] + margin), Math.min(page.height, box[3] + margin)].map(value => Math.round(value * 100) / 100);
   return {
     type: "drawing", box: area, svg: sheet.turned ? [`<g transform="${sheet.turned}">${items.map(item => item.svg).join("")}</g>`] : items.map(item => item.svg), fonts: [...new Set(items.filter(item => item.type === "text").map(item => item.font))],
-    images: [...new Set(items.filter(item => item.type === "image").map(item => item.name))], share: sizeInText(box, column),
+    images: [...new Set(items.flatMap(imageNames))], share: sizeInText(box, column),
     alt: (alternative || labels).slice(0, 400), ...(caption ? { caption } : {}), page: page.number,
   };
 }

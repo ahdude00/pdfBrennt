@@ -38,8 +38,11 @@ export function isRunningText(segments, box) {
 // Whether all lines of a cluster run along its outline, or around the text in it.
 function isFrame(items, box, segments) {
   if (items.some(item => item.type === "image")) return false;
-  const slack = Math.max(4, Math.min(width(box), height(box)) * 0.04);
+  const slack = Math.max(6, Math.min(width(box), height(box)) * 0.04);
   const atEdge = part => part[0] > box[2] - slack || part[2] < box[0] + slack || part[1] > box[3] - slack || part[3] < box[1] + slack;
+  // A box can be painted line by line, as strips over its whole width.
+  const strips = items.every(item => !readLines(item).other && (width(item.box) > width(box) * 0.95 || atEdge(item.box)));
+  if (strips) return true;
   return items.every(item => {
     if (atEdge(item.box) || isWhite(item.fill)) return true;
     const lines = readLines(item);
@@ -84,6 +87,18 @@ export function sortGraphics(page, segments, size) {
     return { items, box: unionAll(items.map(item => item.box)) };
   });
   const drawings = [];
+  // A coloured panel with text and pictures on it, such as the banner of a chapter title, is
+  // only a background: its pictures count on their own.
+  for (const cluster of [...clusters]) {
+    const { items, box } = cluster;
+    const pictures = items.filter(item => item.type === "image");
+    const panels = items.filter(item => item.type === "path");
+    if (!pictures.length || !panels.length || !panels.every(item => !readLines(item).other && readLines(item).rectangles.length <= 1)) continue;
+    if (!panels.some(item => item.fill && area(item.box) > area(box) * 0.8)) continue;
+    const beside = segments.filter(segment => holds(box, segment.box) && !pictures.some(item => holds(item.box, segment.box)));
+    if (!beside.length) continue;
+    clusters.splice(clusters.indexOf(cluster), 1, ...pictures.map(item => ({ items: [item], box: item.box })));
+  }
   const inside = box => segments.filter(segment => !segment.used && holds(box, segment.box));
   for (const cluster of clusters) {
     const { items, box } = cluster;

@@ -54,7 +54,8 @@ aside p,p.note{margin:.4em 0;text-indent:0}
 section.notes{margin-top:2em;border-top:1px solid}
 @media (max-width:36em){
 table.wide{font-size:.75em}
-table.wide th,table.wide td{padding:.2em .25em;overflow-wrap:anywhere}
+table.wide th,table.wide td{padding:.2em .25em}
+table.tight th,table.tight td{overflow-wrap:anywhere}
 table.cards{font-size:.85em}
 table.cards,table.cards caption,table.cards tbody,table.cards tr,table.cards th,table.cards td{display:block}
 table.cards thead{display:none}
@@ -421,7 +422,7 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     const tag = block.ordered ? "ol" : "ul";
     const start = block.ordered && Number.isInteger(block.start) && block.start !== 1 ? ` start="${block.start}"` : "";
     // Text elsewhere may speak of "b)", so lettered lists keep their letters.
-    const letters = block.ordered && /^[aAiI]$/u.test(block.style ?? "") ? ` type="${block.style}"` : "";
+    const letters = block.ordered && /^[aAiI]$/u.test(block.numbering ?? "") ? ` type="${block.numbering}"` : "";
     const items = block.items.filter(item => item.children || plain(item.runs).trim());
     if (!items.length) return "";
     return `<${tag}${letters}${start}${direction(plain(items[0].runs), language)}>\n${items.map(({ runs, children }) =>
@@ -450,8 +451,9 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     };
     const lines = (from, to) => rows.slice(from, to).map((row, index) => `<tr>${row.map((value, column) => cell(value, column, from + index)).join("")}</tr>\n`).join("");
     const title = inline(caption);
+    // Words and numbers break only where even small type does not fit ("tight").
     // No scrolling box around it: a reading system that shows pages cannot break such a box.
-    const names = [cards ? "cards" : width > 21 ? "wide" : "", width > 36 ? "dense" : ""].filter(Boolean).join(" ");
+    const names = [cards ? "cards" : width > 21 ? "wide" : "", !cards && width > 25 ? "tight" : "", width > 36 ? "dense" : ""].filter(Boolean).join(" ");
     return `<table${names ? ` class="${names}"` : ""}>\n${title ? `<caption>${title}</caption>\n` : ""}${
       head ? `<thead>\n${lines(0, head)}</thead>\n` : ""}<tbody>\n${lines(head, rows.length)}</tbody>\n</table>`;
   }

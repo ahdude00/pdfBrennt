@@ -109,7 +109,7 @@ const sharesSize = (a, b) => a.items.some(item => Math.abs(item.size - b.size) <
   b.items.some(item => Math.abs(item.size - a.size) < a.size * 0.03 && item.text.trim().length > 2);
 
 // Above 2 a new paragraph starts between the two lines.
-export function breakScore(line, next, { after, first, leaf, book }) {
+export function breakScore(line, next, { after, first, item, leaf, book }) {
   const [text, nextText] = [textOf(line), textOf(next)];
   const [style, nextStyle] = [describe(line), describe(next)];
   const size = Math.max(line.size, next.size);
@@ -132,12 +132,12 @@ export function breakScore(line, next, { after, first, leaf, book }) {
   if (full) score -= unfinished ? 1.8 : 0.8;
   else score += leaf.justified ? 2.5 + Math.min(2.5, room / span * 5) : 1.2 + Math.min(3, room / span * 6);
   if (lineHyphen.test(text) && /\p{L}[-\u00ad\u2010]$/u.test(text) && startsLower(nextText)) score -= 4;
-  else if (goesOn) score -= 3;
+  else if (goesOn || /\p{Ll}[-\u2010]$/u.test(text)) score -= 3;
   else if (!unfinished && startsUpper(nextText)) score += 0.4;
 
   if (!centered) {
     // The edge moves where a picture stands beside the text, so indents count from there.
-    const from = line.textLeft ?? left(line) - line.start;
+    const from = (line.textLeft ?? left(line)) - line.start;
     const to = left(next) - next.start;
     const hanging = first && hangsOn(line, next);
     const step = hanging ? 0 : to - from;
@@ -150,7 +150,7 @@ export function breakScore(line, next, { after, first, leaf, book }) {
       if (line.textLeft === undefined && first && !after) score -= 0.3;
     } else if (step < -indent && !first) score += 2;
     else if (step < -indent && first && line.textLeft === undefined && step < -size * 6) score += 2;
-    else if (line.textLeft !== undefined && Math.abs(step) < indent) score -= 1.5;
+    else if (item !== undefined && Math.abs(left(next) - item) < size * 0.3) score -= excess <= 0.05 ? 5 : 1.5;
   }
   if (style.bold !== nextStyle.bold) score += style.bold && !nextStyle.someBold ? 2.5 : 1.2;
   if (style.italic !== nextStyle.italic) score += 0.8;
@@ -189,7 +189,7 @@ export function cutParagraphs(leaf, book) {
     const previous = leaf.lines[index - 1];
     const apart = !block || line.marker || line.code !== previous.code || leaf.stops?.has(index);
     const together = block && line.code && previous.code && line.base - previous.base < line.size * 3.2;
-    if (!together && (apart || line.base <= previous.base || breakScore(previous, line, { after: leaf.lines[index + 1], first: block.lines.length === 1, leaf, book }) >= 2)) {
+    if (!together && (apart || line.base <= previous.base || breakScore(previous, line, { after: leaf.lines[index + 1], first: block.lines.length === 1, item: block.lines[0].textLeft, leaf, book }) >= 2)) {
       block = { lines: [line], leaf, page: leaf.page, code: line.code };
       blocks.push(block);
     } else block.lines.push(line);

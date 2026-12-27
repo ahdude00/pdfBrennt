@@ -2,6 +2,7 @@
 // short text without any lines when the signs are strong.
 import { gridRows } from "./grid.js";
 import { buildLines, describe, textOf } from "./segments.js";
+import { readLines } from "./shapes.js";
 import { captionStart, endsSentence, leader } from "./text.js";
 import { centerY, clusterValues, holds, median, unionAll, width } from "./util.js";
 
@@ -80,7 +81,7 @@ function splitOpenCells(rows, columns, edges, size) {
 const gaps = row => row.segments.slice(1).map((segment, index) => segment.box[0] - row.segments[index].box[2]);
 
 // Finds the white strips that run through the rows. A few rows may cross them, such as a title line.
-function whiteStrips(rows, size, walls = []) {
+function whiteStrips(rows, size, walls = [], tight = false) {
   const boxes = rows.flatMap(row => row.segments.map(segment => segment.box));
   const region = unionAll(boxes);
   const allowed = Math.floor(rows.length * 0.15);
@@ -97,13 +98,55 @@ function whiteStrips(rows, size, walls = []) {
     else strips.push({ from, to });
   }
   return strips.filter(strip => strip.from > region[0] && strip.to < region[2] &&
-    (strip.to - strip.from >= size * 0.75 || walls.some(wall => wall > strip.from - 2 && wall < strip.to + 2)));
+    (strip.to - strip.from >= size * (tight ? 0.2 : 0.75) || walls.some(wall => wall > strip.from - 2 && wall < strip.to + 2)));
+}
+
+// The places of the words in a segment, as far as the places of its letters are known.
+function wordBoxes(segment) {
+  return segment.items.flatMap(item => {
+    if (!item.chars) return [{ from: item.box[0], to: item.box[2] }];
+    return [...item.text.matchAll(/\S+/g)].map(({ index, 0: word }) => ({ from: item.chars[index], to: item.chars[index + word.length] ?? item.box[2] }));
+  }).sort((a, b) => a.from - b.from);
+}
+
+// In a tight table the columns are no wider apart than words. There the words of a column begin
+// at one place in most rows, and no word runs over that place.
+function tightEdges(rows, size) {
+  if (rows.length < 4) return [];
+  const words = rows.map(row => row.segments.flatMap(wordBoxes).sort((a, b) => a.from - b.from));
+  const edges = clusterValues(words.flatMap(row => row.slice(1).map(word => word.from)), size * 0.06);
+  return edges.filter(edge => {
+    let starts = 0;
+    let crossed = 0;
+    for (const row of words) {
+      const index = row.findIndex(word => Math.abs(word.from - edge) < size * 0.12);
+      if (index > 0 && edge - row[index - 1].to > size * 0.2) starts += 1;
+      else if (row.some(word => word.from < edge - size * 0.12 && word.to > edge - size * 0.1)) crossed += 1;
+    }
+    return starts >= Math.max(3, rows.length * 0.6) && crossed <= rows.length * 0.15;
+  });
+}
+
+// Cuts a segment in front of the word that begins at x.
+function cutSegment(segment, x, size) {
+  const [before, after] = [[], []];
+  for (const item of segment.items) {
+    const at = item.chars?.findIndex((value, index) => index > 0 && Math.abs(value - x) < size * 0.12 && item.text[index].trim() && !item.text[index - 1].trim()) ?? -1;
+    if (at > 0) {
+      const end = item.text.slice(0, at).trimEnd().length;
+      before.push({ ...item, text: item.text.slice(0, end), chars: item.chars.slice(0, end), box: [item.box[0], item.box[1], item.chars[end] ?? x, item.box[3]] });
+      after.push({ ...item, text: item.text.slice(at), chars: item.chars.slice(at), box: [item.chars[at], item.box[1], item.box[2], item.box[3]] });
+    } else (item.box[0] < x - size * 0.12 ? before : after).push(item);
+  }
+  if (!before.length || !after.length) return [segment];
+  return [before, after].map(items => ({ ...segment, items, text: undefined, style: undefined, box: unionAll(items.map(item => item.box)) }));
 }
 
 // separators: heights of level lines. walls: positions of upright lines.
-export function tableFromRows(segments, { size, separators = [], walls = [] }) {
+export function tableFromRows(segments, { size, separators = [], walls = [], tight = false }) {
+  if (tight) for (const edge of tightEdges(rowsOf(segments), size)) segments = segments.flatMap(segment => cutSegment(segment, edge, size));
   const lines = rowsOf(segments);
-  const strips = whiteStrips(lines, size, walls);
+  const strips = whiteStrips(lines, size, walls, tight);
   if (!strips.length) return null;
   const region = unionAll(segments.map(segment => segment.box));
   const edges = [region[0], ...strips.map(strip => (strip.from + strip.to) / 2), region[2]];
@@ -143,7 +186,30 @@ export function tableFromRows(segments, { size, separators = [], walls = [] }) {
     }
     return row;
   });
+  // A title in the middle of the first row belongs to the whole table.
+  const alone = filled[0].filter(cell => cell.segments.length);
+  if (filled.length > 1 && alone.length === 1 && columns > 1) {
+    const box = unionAll(alone[0].segments.map(segment => segment.box));
+    if (Math.abs(box[0] + box[2] - region[0] - region[2]) < size * 6 && box[0] > region[0] + size * 2) filled[0] = [{ ...alone[0], column: 0, colSpan: columns, box: [region[0], alone[0].box[1], region[2], alone[0].box[3]] }];
+  }
   return { rows: filled, columns, edges };
+}
+
+// A frame with a few lines in it and columns of text, but without upright lines between them.
+export function tableFromFrame({ box, segments, items }, size, page) {
+  const rows = rowsOf(segments);
+  if (rows.length < 2 || segments.some(segment => describe(segment).mono > 0.8)) return null;
+  const lines = items.map(readLines);
+  const inner = (list, from, to) => clusterValues(list.map(line => line.at), 3).filter(at => at > from + 3 && at < to - 3);
+  const separators = inner(lines.flatMap(line => line.level), box[1], box[3]);
+  const walls = inner(lines.flatMap(line => line.upright).filter(line => line.to - line.from > size), box[0], box[2]);
+  if (rows.length < 3 && !separators.length) return null;
+  const table = tableFromRows(segments, { size, separators, walls, tight: separators.length > 0 });
+  if (!looksLikeTable(table, rows)) return null;
+  const cells = table.rows.flat().filter(cell => cell.segments.length);
+  if (cells.some(cell => rowsOf(cell.segments).length > 8) || (table.columns < 3 && !separators.length && !walls.length)) return null;
+  const headLine = separators[0] - box[1] < (box[3] - box[1]) * 0.5 ? separators[0] : null;
+  return finish({ type: "table", page, box, ...table, headAt: headLine });
 }
 
 const looksLikeTable = (table, rows) => table && table.columns > 1 && table.rows.length > 1 &&
@@ -171,7 +237,7 @@ export function tablesFromRules(rules, segments, { size, page, grown = [] }) {
       const rows = rowsOf(words);
       if (rows.length < 2 || words.some(segment => leader.test(textOf(segment)))) continue;
       const separators = group.slice(0, last + 1).map(rule => centerY(rule.box));
-      const table = tableFromRows(words, { size, separators });
+      const table = tableFromRows(words, { size, separators, tight: true });
       if (!looksLikeTable(table, rows)) continue;
       const cells = table.rows.flat().filter(cell => cell.segments.length);
       const long = cells.filter(cell => rowsOf(cell.segments).length > 8).length;
@@ -188,7 +254,7 @@ export function tablesFromRules(rules, segments, { size, page, grown = [] }) {
 
 // Columns of short text without lines. Only a clear picture counts: at least three rows, and either
 // three columns or a column of numbers.
-export function tablesFromAlignment(segments, { size, page }) {
+export function tablesFromAlignment(segments, { size, page, bands = [] }) {
   const tables = [];
   const rows = rowsOf(segments.filter(segment => !segment.used));
   const open = row => row.segments.length > 1 && gaps(row).every(gap => gap > size * 0.9) &&
@@ -199,10 +265,12 @@ export function tablesFromAlignment(segments, { size, page }) {
     while (end + 1 < rows.length && rows[end + 1].base - rows[end].base < size * 2.6 && open(rows[end + 1]) && Math.abs(rows[end + 1].size - rows[start].size) < size * 0.25) end += 1;
     const group = rows.slice(start, end + 1);
     start = end;
-    if (group.length < 3) continue;
+    // Every other row on a coloured stripe is a clear sign as well.
+    const striped = group.some(row => bands.some(box => row.segments.every(segment => holds(box, segment.box))));
+    if (group.length < (striped ? 2 : 3)) continue;
     const words = group.flatMap(row => row.segments);
     const table = tableFromRows(words, { size });
-    if (!table || table.columns < 2 || table.rows.length < 3) continue;
+    if (!table || table.columns < 2 || table.rows.length < (striped ? 2 : 3)) continue;
     const cells = table.rows.flat();
     const texts = cells.filter(cell => cell.segments.length);
     if (texts.length < cells.length * 0.75) continue;
@@ -214,7 +282,7 @@ export function tablesFromAlignment(segments, { size, page }) {
       return own.length ? own.filter(cell => numeric(cell.segments.map(textOf).join(" "))).length / own.length : 0;
     };
     const numbers = Array.from({ length: table.columns }, (_, column) => share(column)).filter(value => value > 0.7).length;
-    if (!(numbers >= 1 && table.columns > numbers && !(table.columns === 2 && share(0) > 0.7)) && !(table.columns >= 3 && (numbers || table.rows.length >= 4))) continue;
+    if (!striped && !(numbers >= 1 && table.columns > numbers && !(table.columns === 2 && share(0) > 0.7)) && !(table.columns >= 3 && (numbers || table.rows.length >= 4))) continue;
     // Bullets and numbers in front of text are a list.
     if (table.columns === 2 && median(words.filter((_, index) => index % 2 === 0).map(segment => width(segment.box))) < size * 1.6) continue;
     words.forEach(segment => { segment.used = "table"; });

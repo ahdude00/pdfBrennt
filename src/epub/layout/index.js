@@ -14,7 +14,7 @@ import { continues, cutParagraphs, isCentered, measureBook, measureLeading, meas
 import { collectWords, makeRuns, runsText, withoutBold } from "./runs.js";
 import { buildLines, describe, textOf } from "./segments.js";
 import { prepareSheet, readTags, slantedSegments } from "./sheet.js";
-import { joinTables, tableFromGrid, tablesFromAlignment, tablesFromRules } from "./tables.js";
+import { joinTables, tableFromFrame, tableFromGrid, tablesFromAlignment, tablesFromRules } from "./tables.js";
 import { letters, ornament } from "./text.js";
 import { centerY, holds, overlapX, Tally, union, unionAll } from "./util.js";
 
@@ -87,10 +87,30 @@ function sortPage(sheet, book, fonts) {
   sheet.slantedLeft = slanted.filter(segment => !segment.used);
   sheet.tables = [];
   sheet.drawings = [];
+  sheet.bands = [];
   for (const found of sorted.grids) {
+    // One painted row is a stripe in a table whose other rows are not painted.
+    const single = found.grid.rows === 1 && found.grid.columns > 1;
+    if (single) {
+      for (const cell of found.grid.cells) for (const segment of cell.segments) segment.used = null;
+      sheet.bands.push(found.box);
+      continue;
+    }
     const table = tableFromGrid(found, size, page.number);
-    if (table) sheet.tables.push(table);
-    else for (const cell of found.grid.cells) for (const segment of cell.segments) segment.used = null;
+    if (table) {
+      sheet.tables.push(table);
+      continue;
+    }
+    // One column: a frame around text, or a table whose columns have no lines between them.
+    const inside = found.grid.cells.flatMap(cell => cell.segments);
+    inside.forEach(segment => { segment.used = null; });
+    sorted.frames.push({ box: found.box, items: found.items, segments: inside });
+  }
+  for (const frame of sorted.frames) {
+    const table = tableFromFrame(frame, size, page.number);
+    if (!table) continue;
+    frame.segments.forEach(segment => { segment.used = "table"; });
+    sheet.tables.push(table);
   }
   for (const figure of sorted.figures) {
     figure.type = "drawing";
@@ -111,7 +131,7 @@ function finishPage(sheet, book) {
     const { tables, used } = tablesFromRules(sheet.rules.filter(rule => !rule.used), segments, { size, page: page.number });
     sheet.tables.push(...tables);
     sheet.rules = sheet.rules.filter(rule => !used.has(rule));
-    if (!sheet.contents) sheet.tables.push(...tablesFromAlignment(segments, { size, page: page.number }));
+    if (!sheet.contents) sheet.tables.push(...tablesFromAlignment(segments, { size, page: page.number, bands: sheet.bands }));
   }
   sheet.figures = [...sheet.drawings, ...sheet.tables];
   claimCaptions(sheet.figures, segments, size);
@@ -123,7 +143,7 @@ function makeLeaves(sheet, book) {
   const free = sheet.segments.filter(segment => !segment.used);
   for (const segment of free) segment.bold = describe(segment).bold;
   const parts = [
-    ...free.map(segment => ({ box: segment.box, base: segment.base, size: segment.size, bold: segment.bold, segment })),
+    ...free.map(segment => ({ box: segment.box, base: segment.base, size: segment.size, bold: segment.bold, mono: !book.mono && describe(segment).mono > 0.8, segment })),
     ...figures.map(figure => ({ box: figure.caption ? unionAll([figure.box, ...figure.caption.flat().map(segment => segment.box)]) : figure.box, figure })),
   ];
   let ordered = readingOrder(parts, book.size);
@@ -351,6 +371,7 @@ function readRole(block) {
       if (place) levels.add(place.heading, count);
     }
   }
+  block.tagged = levels.total() > total * 0.8;
   const level = levels.top();
   if (level && levels.get(level) > total * 0.8 && block.lines.length <= 4) block.role = level;
 }
@@ -509,6 +530,7 @@ function assemble({ model, sheets, nodes, book, removed, uncertain }) {
     const { number } = sheet.page;
     if (sheet.scanned) uncertain.push({ page: number, kind: "ocr", detail: "text layer" });
     if (sheet.photoOnly) uncertain.push({ page: number, kind: "scan", detail: "no text" });
+    if (sheet.source.items.some(item => item.type === "text" && !item.invisible && item.text.includes("\ufffd"))) uncertain.push({ page: number, kind: "font", detail: "letters without Unicode" });
     const slanted = sheet.slantedLeft.map(textOf).filter(Boolean);
     if (slanted.length) uncertain.push({ page: number, kind: "rotated", detail: slanted.join(" ").slice(0, 80) });
   }

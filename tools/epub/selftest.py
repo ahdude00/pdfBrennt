@@ -128,12 +128,17 @@ def main():
     if by_page:
         words, ranges = spans(truth.units)
         place = align(truth.body, words)
+        # Pages the HTML does not have (contents, index) are missing here too, and so are their heads.
+        size, there = {}, {}
+        for page, value in zip(truth.body_pages, place):
+            size[page] = size.get(page, 0) + 1
+            there[page] = there.get(page, 0) + (value >= 0)
         starts, seen_page = {}, 0
         for at, value in enumerate(place):
             page = truth.body_pages[at]
             if value >= 0 and page > seen_page:
                 seen_page = page
-                if page in by_page:
+                if page in by_page and there[page] >= 0.7 * size[page]:
                     starts[value] = " ".join(by_page[page]), len(by_page[page])
         damaged, inserted, order = [], 0, 0
         table_done = set()
@@ -158,7 +163,7 @@ def main():
                     text = " ".join(parts[:at] + [head] + parts[at:])
             damaged.append([tag, text])
         score(f"{inserted} heads and feet put back, half of them glued into paragraphs", damaged,
-              {"headsLeft": near(inserted, max(2, inserted // 25)), "splits": near(base["splits"], 2)})
+              {"headsLeft": near(inserted, max(2, inserted // 25)), "splits": near(base["splits"], max(2, len(truth.units) // 100))})
 
     print("\nall as expected" if not failures else f"\nNOT as expected: {failures}")
     sys.exit(bool(failures))

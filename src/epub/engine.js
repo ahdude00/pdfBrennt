@@ -22,25 +22,38 @@ const steps = {
     return {};
   },
   finish({ mode, now }) {
-    if (mode === "fixed") {
-      const { bytes, warnings } = writeFixedEpub(model, { now });
-      return { bytes, preview: previewFixed(model, { limit: previewPages }), report: describeFixed(model, warnings) };
+    try {
+      return write(mode, now);
+    } finally {
+      model = null;
     }
-    const book = buildBook(model);
-    return {
-      bytes: writeFlowEpub(model, book, { now }),
-      preview: previewFlow(model, book, { limit: previewBlocks }),
-      report: describeFlow(model, book.report),
-    };
+  },
+  cancel() {
+    model = null;
+    return {};
   },
 };
+
+function write(mode, now) {
+  if (mode === "fixed") {
+    const { bytes, warnings } = writeFixedEpub(model, { now });
+    return { bytes, preview: previewFixed(model, { limit: previewPages }), report: describeFixed(model, warnings) };
+  }
+  const book = buildBook(model);
+  return {
+    bytes: writeFlowEpub(model, book, { now }),
+    preview: previewFlow(model, book, { limit: previewBlocks }),
+    report: describeFlow(model, book.report),
+  };
+}
 
 export function epubStep(name, data) {
   return steps[name](data);
 }
 
-// Tests load this file outside a worker.
+// Tests load this file outside a worker, and src/pdf-worker.js may load it among its own messages.
 globalThis.addEventListener?.("message", ({ data: { step, data } }) => {
+  if (!step) return;
   try {
     const result = epubStep(step, data);
     globalThis.postMessage({ result }, result.bytes ? [result.bytes.buffer] : []);
@@ -58,7 +71,7 @@ const pageRange = pages => {
 
 // Why a page deserves a look. The order is the order on the screen.
 const reasons = {
-  page: "Sayfa okunamadı, kitapta eksik.",
+  page: "Sayfa PDF’de hasarlı, kitapta boş veya eksik olabilir.",
   missing: "Bazı kelimeler kitaba yerleştirilemedi.",
   image: "Bir resim okunamadı.",
   picture: "Bir resim kitaba yerleştirilemedi.",
@@ -70,7 +83,7 @@ const reasons = {
   table: "Tablo tam anlaşılamadı.",
   formula: "Formüller tam aktarılamamış olabilir.",
   rotated: "Yan veya eğik duran yazı var.",
-  other: "Sayfanın bir bölümü PDF’dekinden farklı görünebilir.",
+  other: "Yazı tipi, renk veya desen PDF’dekinden farklı görünebilir. Bu sayfaları PDF ile karşılaştırın.",
 };
 
 function grouped(entries) {
@@ -100,7 +113,8 @@ export function describeFlow(model, { words, images, removed, drawings, tables, 
     ...words.missing.map(({ page }) => ({ kind: "missing", page })), ...(images.missing ?? []).map(({ page }) => ({ kind: "picture", page }))]);
   const taken = [
     heads.length && `yinelenen ${number(heads.length)} üstbilgi veya altbilgi`,
-    removed.pageNumbers && `${number(removed.pageNumbers)} sayfa numarası`,
+    // Without a count: it also holds the numbers in a contents list and "1 / 3" twice.
+    removed.pageNumbers && "sayfa numaraları",
     // The picture of a scanned page gives way to its text.
     images.omitted && `${number(images.omitted)} sayfanın tarama görüntüsü`,
   ].filter(Boolean);
@@ -133,7 +147,7 @@ export function describeFixed(model, warnings) {
     if (!items.some(item => item.type === "image") || texts.some(item => !item.invisible)) return null;
     return { kind: texts.length ? "photo" : "scan", page };
   }).filter(Boolean);
-  const images = model.pages.reduce((sum, page) => sum + page.items.filter(item => item.type === "image").length, 0);
+  const images = new Set(model.pages.flatMap(({ items }) => items.filter(item => item.type === "image").map(({ name }) => name))).size;
   const checks = grouped([...kinds, ...warned([...model.warnings, ...warnings])]);
   return {
     kept: [["Sayfa", number(model.pages.length)], ["Resim", number(images)]].filter(([, value]) => value !== "0"),

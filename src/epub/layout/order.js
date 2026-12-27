@@ -1,6 +1,6 @@
 // The order in which the parts of a page are read: columns from left to right, full-width parts
 // between them, narrow notes in the margin after the text beside them.
-// A part is { box, base, size, words?, segment? } for text and { box, figure } for anything else.
+// A part is { box, base, size, bold, mono, segment } for text and { box, figure } for anything else.
 import { centerX, clusterValues, height, median, overlapY, unionAll, width } from "./util.js";
 
 const isText = part => !!part.segment;
@@ -33,21 +33,24 @@ function judge(left, right, size) {
   const describe = parts => {
     const box = unionAll(parts.map(part => part.box));
     const widths = parts.map(part => width(part.box));
-    return { width: width(box), fill: median(widths) / Math.max(1, width(box)), size: median(parts.map(part => part.size)) };
+    return { width: width(box), fill: median(widths) / Math.max(1, width(box)), size: median(parts.map(part => part.size)), mono: parts.filter(part => part.mono).length / parts.length };
   };
   const [l, r] = [describe(leftText), describe(rightText)];
-  const [totalLeft, totalRight] = [countRows(leftText), countRows(rightText)];
+  const totalRight = countRows(rightText);
   const wide = Math.max(l.width, r.width);
   // Notes in the margin are set small and leave the main text unbroken.
-  if (l.width < r.width * 0.55 && l.size < r.size * 0.93 && totalRight >= totalLeft && l.width > size * 2.5) return "aside-left";
-  if (r.width < l.width * 0.55 && r.size < l.size * 0.93 && totalLeft >= totalRight && r.width > size * 2.5) return "aside-right";
+  const tall = parts => bottom(parts) - top(parts);
+  if (l.width < r.width * 0.55 && l.size < r.size * 0.93 && tall(rightText) >= tall(leftText) * 0.8 && l.width > size * 2.5) return "aside-left";
+  if (r.width < l.width * 0.55 && r.size < l.size * 0.93 && tall(leftText) >= tall(rightText) * 0.8 && r.width > size * 2.5) return "aside-right";
   if (leftRows < 3 || rightRows < 3) return null;
+  // The columns inside program text are not columns of the page.
+  if (l.mono > 0.8 && r.mono > 0.8) return null;
   if (l.width < size * 7 || r.width < size * 7) return null;
   if (Math.min(l.width, r.width) < wide * 0.4 && Math.min(leftRows, rightRows) < Math.max(leftRows, rightRows) * 0.6) return null;
   // Labels with explanations beside them are read row by row.
   const starts = within(rightText, from, to).filter(part => leftText.some(other => Math.abs(other.base - part.base) < size * 0.2)).length;
-  if (leftRows < rightRows * 0.5 && starts >= leftRows * 0.7 && l.width < r.width * 0.75) return null;
-  if (leftRows < rightRows * 0.85 && starts >= leftRows * 0.95 && l.width < r.width * 0.6) return null;
+  if (leftRows < rightRows * 0.5 && starts >= leftRows * 0.7 && l.width < r.width * (starts >= leftRows * 0.95 ? 1.1 : 0.75)) return null;
+  if (leftRows < Math.max(rightRows, totalRight) * 0.85 && starts >= leftRows * 0.95 && l.width < r.width * 0.6) return null;
   return "columns";
 }
 

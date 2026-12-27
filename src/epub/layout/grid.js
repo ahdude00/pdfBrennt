@@ -41,6 +41,18 @@ export function findGrid(lines, segments, size) {
   const minimum = size * 0.7;
   const xs = clusterValues(upright.filter(line => line.to - line.from > minimum).map(line => line.at), tolerance);
   const ys = clusterValues(level.filter(line => line.to - line.from > minimum).map(line => line.at), tolerance);
+  // Many tables have no line at their left and right edge, or at the top and bottom.
+  const extend = (places, lines) => {
+    if (!lines.length || !places.length) return;
+    const longest = Math.max(...lines.map(line => line.to - line.from));
+    const long = lines.filter(line => line.painted && line.to - line.from > longest * 0.25);
+    if (!long.length) return;
+    const [from, to] = [Math.min(...long.map(line => line.from)), Math.max(...long.map(line => line.to))];
+    if (places[0] - from > size) places.unshift(from);
+    if (to - places.at(-1) > size) places.push(to);
+  };
+  extend(xs, level);
+  extend(ys, upright);
   if (xs.length < 2 || ys.length < 2 || xs.length * ys.length < 6 || xs.length > 60 || ys.length > 400) return null;
   const columns = xs.length - 1;
   const rows = ys.length - 1;

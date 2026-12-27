@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { inflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import fontkitModule from "@pdf-lib/fontkit";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { extractOptions, extractPdf } from "../../src/epub/extract.js";
@@ -211,6 +211,17 @@ test("turned text and a turned, cut page", async () => {
   assert.match(turned.svg, /transform="matrix\(/);
 });
 
+test("text that runs from top to bottom", async () => {
+  const objects = {
+    v: "<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UTF16-V /DescendantFonts [@cid] >>",
+    cid: "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /DW 1000 /FontDescriptor @info >>",
+    info: "<< /Type /FontDescriptor /FontName /HeiseiMin-W3 /Flags 6 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>",
+  };
+  const [item] = textsOf((await onePage("BT /V 10 Tf 100 150 Td <65E5672C> Tj ET", { objects, resources: "/Font << /V @v >>" })).pages[0]);
+  assert.deepEqual([item.text, item.angle], ["日本", 90]);
+  assert.ok(item.box[3] - item.box[1] >= 20 && item.box[2] - item.box[0] <= 10.1);
+});
+
 test("invisible text is kept and stays invisible", async () => {
   const model = await onePageOfText(f => `BT /F 10 Tf 3 Tr 20 100 Td ${f.text("okunan")} Tj ET`);
   const [item] = textsOf(model.pages[0]);
@@ -348,6 +359,24 @@ test("a JPEG keeps its bytes when readers show it alike", async () => {
   assert.deepEqual(page.items[0].box, [10, 68, 74, 100]);
 });
 
+test("a JPEG that is packed once more is unpacked", async () => {
+  let text = "";
+  for (let at = 0; at < jpeg.length; at += 4) {
+    const part = jpeg.subarray(at, at + 4);
+    let value = Buffer.concat([part, Buffer.alloc(4 - part.length)]).readUInt32BE();
+    let group = "";
+    for (let index = 0; index < 5; index += 1, value = Math.floor(value / 85)) group = String.fromCharCode(33 + value % 85) + group;
+    text += part.length === 4 && group === "!!!!!" ? "z" : group.slice(0, part.length + 1);
+  }
+  const objects = {
+    ascii: picture("/Width 16 /Height 8 /ColorSpace /DeviceRGB /Filter [/ASCII85Decode /DCTDecode]", `${text}~>`),
+    flate: picture("/Width 16 /Height 8 /ColorSpace /DeviceRGB /Filter [ /FlateDecode /DCTDecode ]", deflateSync(jpeg)),
+  };
+  const { images, pages: [page] } = await onePage("q 64 0 0 32 10 100 cm /A Do Q q 64 0 0 32 90 100 cm /B Do Q", { objects, resources: "/XObject << /A @ascii /B @flate >>" });
+  assert.equal(page.items.length, 2);
+  for (const { name } of page.items) assert.deepEqual(Buffer.from(images.get(name).bytes), jpeg);
+});
+
 test("other pictures become lossless PNG files", async () => {
   const objects = {
     color: picture("/Width 2 /Height 2 /ColorSpace /DeviceRGB /SMask @alpha", Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 8, 7])),
@@ -433,4 +462,17 @@ test("progress is told, and a stop is obeyed", async () => {
 test("the model can be sent to the worker", async () => {
   const model = await onePageOfText(f => `BT /F 10 Tf 20 100 Td ${f.text("Selam")} Tj ET`);
   assert.deepEqual(structuredClone(model), model);
+});
+
+test("a damaged page is reported and does not cost the others", async () => {
+  const objects = { broken: "5" };
+  const bytes = makePdf({ objects, pages: [{ content: "0 0 10 10 re f" }, { content: "0 0 10 10 re f" }] });
+  const damaged = Buffer.from(bytes);
+  const at = damaged.indexOf("/Kids [");
+  const kids = damaged.toString("latin1", at, damaged.indexOf("]", at) + 1);
+  damaged.write(kids.replace(/(\d+)( 0 R\])$/, (_, number, rest) => "1".padStart(number.length) + rest), at, "latin1");
+  const model = await extract(new Uint8Array(damaged));
+  assert.equal(model.pages.length, 2);
+  assert.equal(model.pages[0].items.length, 1);
+  assert.deepEqual([model.pages[1].items, model.warnings.map(({ code, page }) => [code, page])], [[], [["page", 2]]]);
 });

@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from measure import Document  # noqa: E402
-from sources import outline, pdf_images, read_epub, read_html, read_pdf  # noqa: E402
+from sources import outline, pdf_images, read_epub, read_html, read_pdf, second_reading  # noqa: E402
 
 CALIBRE = {
     "calibre": [],
@@ -95,7 +95,7 @@ def load(folder):
     known = {word for unit in html.units for word in unit.tokens} if html else set()
     source = os.path.join(folder, "doc.pdf")
     pages, lines = read_pdf(source, info.get("heads"), known)
-    return Document(info, pages, lines, html, outline(source), pdf_images(source))
+    return Document(info, pages, lines, second_reading(source), html, outline(source), pdf_images(source))
 
 
 def one(job):
@@ -251,6 +251,9 @@ def main():
                 r = results[d][name]
                 if "error" not in r:
                     print(f"\n{d} {name}: heads left {r['heads']['samples']}\n  lines lost {r['lines']['samples']}")
+                    for part, samples in (("paragraphs", r["paragraphs"] and r["paragraphs"]["samples"]), ("headings", r["headings"]["samples"])):
+                        for kind, found in (samples or {}).items():
+                            print(f"  {part} {kind}:" + "".join(f"\n    {text}" for text in found[:12]))
     if options.json:
         with open(options.json, "w", encoding="utf-8") as handle:
             json.dump(results, handle, ensure_ascii=False, indent=1)

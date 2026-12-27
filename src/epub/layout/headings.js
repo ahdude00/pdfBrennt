@@ -126,7 +126,11 @@ function weigh(blocks, index, book) {
   const ratio = size / book.size;
   const number = readTitleNumber(text);
   const words = text.split(/\s+/).length;
+  // "Chapter 2" on a line of its own is a heading in any type.
+  if ((titleLabel.test(text) || titleLabelFirst.test(text)) && block.lines.length === 1 && ratio > 0.9 && gapBelow(blocks, index) > 1) return 2.5;
   if (ratio >= 1.13) {
+    // A quotation set in large type ends like a sentence.
+    if (/[^.]\.["”’»]?$/.test(text) && !number && words > 4 && ratio < 2) return 0;
     if (words > 28 || (endsFully(text) && !number && words > 9 && ratio < 1.5) || letters(text).length < 2) return 0;
     return ratio >= 1.3 ? 4 : style.bold ? 3 : 2;
   }
@@ -164,6 +168,8 @@ export function findHeadings(blocks, model, book) {
   let list = model.outline?.length ? matchOutline(blocks, model.outline, stats) : blocks;
   const known = (stats.matched || 0) >= 3 && stats.matched >= model.outline.length * 0.5;
   const total = list.reduce((sum, block) => sum + block.text.length, 0);
+  // Tags that name headings are complete enough to say what is none.
+  const tagged = list.filter(block => block.role).length >= 2;
 
   const styles = new Map();
   list.forEach((block, index) => {
@@ -180,12 +186,23 @@ export function findHeadings(blocks, model, book) {
     if (block.role) {
       block.weight = weigh(list, index, book) || 1;
       style.levels.add(block.role, 3);
-    } else block.weight = weigh(list, index, book);
+    } else block.weight = tagged && block.tagged && block.size < book.size * 1.3 ? 0 : weigh(list, index, book);
     if (block.weight) style.open += 1;
   });
 
+  // One heading of a kind can end with a full stop when the others do not.
+  list.forEach((block, index) => {
+    const style = styles.get(styleKey(block));
+    if (block.sure || block.weight || !block.style.bold || book.bold || style.open + style.sure < 3 || style.open + style.sure < style.all * 0.75) return;
+    if (!/[^.]\.$/.test(block.text) || block.lines.length > 1 || block.text.length > 80) return;
+    block.text = block.text.slice(0, -1);
+    block.weight = weigh(list, index, book);
+    block.text += ".";
+  });
+
   // Titles that open the book: only the largest line counts, the rest is the title page.
-  const firstPages = new Set(list.filter(block => block.page <= 2).map(block => block.page));
+  const firstSure = list.find(block => block.sure)?.page ?? 3;
+  const firstPages = new Set(list.filter(block => block.page <= Math.min(3, Math.max(2, firstSure - 1))).map(block => block.page));
   for (const page of firstPages) {
     const own = list.filter(block => block.page === page);
     const running = own.filter(block => block.lines.length > 2 && !block.weight).length;
@@ -267,7 +284,7 @@ function setLevels(list, known, book) {
   for (const [index, rank] of ranks.entries()) {
     const lone = index === 0 && rank.count === 1 && ranks.length > 1 && Math.min(...rank.pages) <= 2 && book.pages > 3;
     if (rank.levels.size) rank.level = rank.levels.top();
-    else if (known) rank.level = previous ? Math.min(6, (previous.level || 1) + (ranks.slice(index + 1).some(other => other.levels.size && other.levels.top() <= previous.level) ? 0 : 1)) : 1;
+    else if (known || ranks.some(other => other.levels.size)) rank.level = previous ? Math.min(6, (previous.level || 1) + (ranks.slice(index + 1).some(other => other.levels.size && other.levels.top() <= previous.level) ? 0 : 1)) : 1;
     else rank.level = lone ? 1 : Math.min(6, level += 1);
     if (!lone) previous = rank;
   }
@@ -288,6 +305,8 @@ function setLevels(list, known, book) {
       const lowest = Math.min(...block.rank.depths.keys());
       block.heading = Math.min(6, block.rank.level + number.parts.length - lowest);
     }
+    // Below "3.4 Title" a heading of the same type without a number is one step further down.
+    if (!block.role && !block.rank.levels.size && !number && block.rank.depths.top() > 1 && block.rank.depths.total() > block.rank.count * 0.5) block.heading = Math.min(6, block.heading + 1);
   }
   return normalize(list);
 }

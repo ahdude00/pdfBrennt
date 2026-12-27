@@ -34,12 +34,16 @@ def f1(precision, recall):
 
 # ---------------------------------------------------------------- truth
 
-def keep_printed(units, pdf_words):
-    """Drop blocks of the HTML that the PDF does not contain (other versions, web-only parts)."""
+def keep_printed(units, readings):
+    """Drop blocks of the HTML that the PDF does not contain (other versions, web-only parts). One of the two
+    readings of the PDF is enough to keep a block."""
     words, ranges = spans(units)
-    out = align(words, pdf_words, ranges)
-    return [unit for unit, (start, end) in zip(units, ranges)
-            if sum(1 for value in out[start:end] if value >= 0) >= 0.5 * (end - start)]
+    kept = set()
+    for reading in readings:
+        out = align(words, reading, ranges)
+        kept.update(index for index, (start, end) in enumerate(ranges)
+                    if sum(1 for value in out[start:end] if value >= 0) >= 0.5 * (end - start))
+    return [unit for index, unit in enumerate(units) if index in kept]
 
 
 # ---------------------------------------------------------------- words
@@ -96,7 +100,12 @@ def paragraphs(truth, output, out):
     long_ones = [t for t in prose if sizes[t] >= 8]
     whole = sum(1 for t in long_ones if len(links[t]) == 1 and back[links[t][0]] == [t]
                 and output[links[t][0]].kind != "svg" and edges[t, links[t][0]] >= 0.95 * sizes[t])
-    return {"truth": len(prose), "blocks": len(blocks), "splits": splits, "broken": broken, "joins": joins,
+    cut = lambda text: text if len(text) < 70 else f"{text[:30]} … {text[-30:]}"
+    samples = {
+        "split": [" ¦ ".join(cut(output[o].text) for o in links[t][:4]) for t in prose if len(links[t]) > 1][:40],
+        "joined": [" ¦ ".join(cut(truth[t].text) for t in back[o][:4]) for o in blocks if len(back[o]) > 1][:40],
+        "lost": [cut(truth[t].text) for t in prose if not links[t]][:20]}
+    return {"samples": samples, "truth": len(prose), "blocks": len(blocks), "splits": splits, "broken": broken, "joins": joins,
             "lost": len(prose) - len(found), "precision": precision, "recall": recall, "f1": f1(precision, recall),
             "whole": share(whole, len(long_ones)), "wholeCount": whole, "longCount": len(long_ones)}
 
@@ -201,6 +210,8 @@ def same_heading(a, b):
 
 def headings(truth, output, first_page):
     """truth: [(text, level)]. Contents and index titles and the lines of the title page are neither right nor wrong."""
+    contents = {heading_forms(title)[0] for title in CONTENT_TITLES}
+    truth = [(text, level) for text, level in truth if heading_forms(text)[0] not in contents]
     wanted = [(heading_forms(text), level) for text, level in truth]
     found = [(heading_forms(unit.text), unit.level) for unit in output if unit.kind == "h"]
     exact = collections.defaultdict(list)
@@ -226,7 +237,6 @@ def headings(truth, output, first_page):
             matched.append((index, at))
             unmatched.remove(at)
     known = {text for form, _ in wanted for text in form}
-    contents = {heading_forms(title)[0] for title in CONTENT_TITLES}
     wrong = 0
     for at in unmatched:
         plain, bare = found[at][0]
@@ -234,12 +244,15 @@ def headings(truth, output, first_page):
             neutral += 1
         else:
             wrong += 1
+    texts = [unit.text for unit in output if unit.kind == "h"]
+    samples = {"wrong": [texts[at][:70] for at in unmatched][:40],
+               "missed": [text[:70] for index, (text, _) in enumerate(truth) if index not in taken][:40]}
     recall = share(len(matched), len(wanted))
     precision = share(len(matched), len(matched) + wrong) if found else 0.0
     chain = sorted(matched)
     sign = lambda a, b: (a > b) - (a < b)
     steps = [(sign(wanted[i][1], wanted[k][1]), sign(found[j][1], found[m][1])) for (i, j), (k, m) in zip(chain, chain[1:])]
-    return {"truth": len(wanted), "found": len(found), "right": len(matched), "wrong": wrong, "neutral": neutral,
+    return {"samples": samples, "truth": len(wanted), "found": len(found), "right": len(matched), "wrong": wrong, "neutral": neutral,
             "precision": precision, "recall": recall, "f1": f1(precision, recall),
             "levels": share(sum(a == b for a, b in steps), len(steps)), "levelSteps": len(steps)}
 
@@ -298,9 +311,21 @@ def running_heads(lines, out, output_words, body_pages):
     for at in range(len(output_words) - 1, -1, -1):
         following = page_at[at] or following
         after[at] = following
+    # When the EPUB lost a word of the text, a body word may have claimed one word of a head. Such a claim, one or two
+    # words alone, does not hide a head whose other words are free.
+    weak = [False] * len(output_words)
+    claims = sorted((value, at) for at, value in enumerate(out) if value >= 0)
+    start = 0
+    for index in range(1, len(claims) + 1):
+        if index == len(claims) or (claims[index][0] - claims[index - 1][0], claims[index][1] - claims[index - 1][1]) != (1, 1):
+            if index - start <= 2:
+                for value, _ in claims[start:index]:
+                    weak[value] = True
+            start = index
+    taken = [False] * len(output_words)
     free = collections.defaultdict(list)
     for at, word in enumerate(output_words):
-        if not used[at]:
+        if not used[at] or weak[at]:
             free[word].append(at)
     total = left = 0
     samples = []
@@ -312,18 +337,18 @@ def running_heads(lines, out, output_words, body_pages):
         spot = None
         for first in range(size - need + 1):
             for at in free.get(words[first], []):
-                if used[at] or not (before[at] - 1 <= line.page <= after[at] + 1 or before[at] in (line.page, line.page - 1)
+                if taken[at] or (size == 1 and used[at]) or not (before[at] - 1 <= line.page <= after[at] + 1 or before[at] in (line.page, line.page - 1)
                                     or after[at] in (line.page, line.page + 1)):
                     continue
                 if after[at] != 10 ** 6 and before[at] and after[at] >= before[at] and not before[at] - 1 <= line.page <= after[at] + 1:
                     continue
-                window = [other for other in range(at, min(len(output_words), at + size + 2)) if not used[other]]
+                window = [other for other in range(at, min(len(output_words), at + size + 2)) if not taken[other] and (not used[other] or weak[other])]
                 hit, cursor = [], first
                 for other in window:
                     if cursor < size and output_words[other] == words[cursor]:
                         hit.append(other)
                         cursor += 1
-                if len(hit) >= need:
+                if len(hit) >= need and any(not used[other] for other in hit):
                     spot = hit
                     break
             if spot:
@@ -331,7 +356,7 @@ def running_heads(lines, out, output_words, body_pages):
         if spot:
             left += 1
             for at in spot:
-                used[at] = True
+                taken[at] = used[at] = True
             if len(samples) < 12:
                 samples.append(f"{line.page}: {line.text[:60]}")
     return {"printed": total, "left": left, "samples": samples}
@@ -414,7 +439,7 @@ def list_score(truth, output, out):
 class Document:
     """What is true about one document, worked out once and used for every converter alike."""
 
-    def __init__(self, info, pages, lines, html, bookmarks, images):
+    def __init__(self, info, pages, lines, second, html, bookmarks, images):
         self.info, self.pages, self.lines, self.images = info, pages, lines, images
         self.body, self.body_pages, self.places = [], [], {}
         for line in lines:
@@ -424,7 +449,9 @@ class Document:
                 self.body_pages += [line.page] * len(line.tokens)
         self.line_ranges = [(at[0], at[-1] + 1) for at in self.places.values() if at]
         printed = collections.Counter(word for line in lines for word in line.tokens)
-        self.units = keep_printed(html.units, self.body) if html else None
+        for word, count in collections.Counter(second).items():
+            printed[word] = max(printed[word], count)
+        self.units = keep_printed(html.units, [self.body, second]) if html else None
         # Poppler now and then puts a space inside a word; the HTML spelling of the same word is right too.
         for word, count in collections.Counter(word for unit in self.units or () for word in unit.tokens).items():
             printed[word] = max(printed[word], count)

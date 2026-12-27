@@ -30,6 +30,9 @@ function refresh(part) {
 function sameLine(a, b) {
   const [big, small] = a.size >= b.size ? [a, b] : [b, a];
   const lift = big.base - small.base;
+  // The lowered letter in names such as LaTeX.
+  const lone = [a, b].some(part => part.items?.length === 1 && part.items[0].text.trim().length === 1 || part.text?.trim().length === 1);
+  if (lone && Math.abs(lift) < big.size * 0.26 && Math.max(a.box[0] - b.box[2], b.box[0] - a.box[2]) < big.size * 0.12) return true;
   if (Math.abs(lift) <= big.size * 0.14) return true;
   if (small.size > big.size * scriptRatio) return false;
   return lift > 0 ? lift < big.size * 0.62 : -lift < big.size * 0.36;

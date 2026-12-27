@@ -17,13 +17,19 @@ function endBook(job, error) {
   return {};
 }
 
+// Browsers whose workers cannot start a worker make the book right here. Stopping then takes
+// effect after the running step.
+const nestedWorkers = typeof Worker === "function";
+const bookEngine = () => import("./epub/engine.js");
+
 async function epub(step, job, data) {
   if (step === "cancel") {
     // The stop can overtake the first step while something else is running.
     stoppedBooks.add(job);
-    return endBook(job, bookStopped());
+    return nestedWorkers ? endBook(job, bookStopped()) : (await bookEngine()).epubStep("cancel");
   }
   if (stoppedBooks.has(job)) throw bookStopped();
+  if (!nestedWorkers) return (await bookEngine()).epubStep(step, data);
   if (step === "start") books.set(job, { worker: new Worker(new URL("./epub/engine.js", import.meta.url), { type: "module" }) });
   const book = books.get(job);
   try {

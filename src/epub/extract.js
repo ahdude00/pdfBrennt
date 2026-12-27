@@ -1258,9 +1258,23 @@ export async function extractPdf(pdf, { OPS, progress = () => {}, signal = null 
   const transforms = [];
   const links = [];
   const targets = new Map();
+  let readable = 0;
+  let failure = null;
   for (let number = 1; number <= pdf.numPages; number += 1) {
     await book.pause();
-    const page = await pdf.getPage(number);
+    let page;
+    try {
+      page = await pdf.getPage(number);
+    } catch (error) {
+      // One damaged page does not cost the book, but it is reported.
+      failure = error;
+      book.warn("page", number, String(error?.message || error?.name || error));
+      transforms.push(null);
+      pages.push({ number, width: pages.at(-1)?.width ?? 595, height: pages.at(-1)?.height ?? 842, items: [], links: [], structure: null });
+      progress(number, pdf.numPages);
+      continue;
+    }
+    readable += 1;
     const walker = new PageWalker(book, page, number);
     transforms.push(walker.transform);
     let items = [];
@@ -1294,6 +1308,7 @@ export async function extractPdf(pdf, { OPS, progress = () => {}, signal = null 
     page.cleanup();
     progress(number, pdf.numPages);
   }
+  if (!readable) throw failure ?? new Error("The PDF has no pages.");
   for (const { link, page, target } of links) {
     if (target) Object.assign(link, { page: target.page, y: targetY(transforms, target) });
     else page.links.splice(page.links.indexOf(link), 1);

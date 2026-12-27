@@ -153,8 +153,10 @@ export function findCode(leaf, book) {
     // A long name or address inside a paragraph can fill a line of its own.
     const flush = before && Math.abs(group[0].box[0] - (lines[index - 2] ? Math.min(before.box[0], lines[index - 2].box[0]) : before.box[0])) < book.size * 0.3;
     const tight = before && group[0].base - before.base < usual * 1.12;
-    const filled = before && before.limit - before.box[2] < book.size * 5;
-    const partOfText = group.length <= 2 && flush && tight && filled && !/[:.]$/.test(textOf(before)) && (!after || after.base - group.at(-1).base < usual * 1.12);
+    const room = before && before.limit - before.box[2];
+    const first = textOf(group[0]).split(" ")[0].length / Math.max(1, textOf(group[0]).length) * width(group[0].box);
+    const filled = before && (room < book.size * 5 || room < first + book.size);
+    const partOfText = group.length <= 2 && flush && tight && filled && !/[:.]$/.test(textOf(before)) && describe(before).mono < 0.9 && (!after || after.base - group.at(-1).base < usual * 1.12);
     const isHeading = group.length <= 2 && group.every(line => line.size > book.size * 1.12);
     // The term of an explained list: one line, with its explanation further in below it.
     const isTerm = group.length === 1 && after && after.box[0] > group[0].box[0] + book.size * 1.2 && after.base - group[0].base < usual * 1.3 && Math.abs(group[0].box[0] - leaf.x0) < book.size * 0.6;

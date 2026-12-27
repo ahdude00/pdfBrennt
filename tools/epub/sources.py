@@ -30,7 +30,11 @@ BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "td"
           "details", "summary"}
 IGNORED = {"script", "style", "head", "template", "noscript", "title", "desc", "metadata"}
 SKIP_CLASSES = re.compile(r"(^|\s)(toc|navheader|navfooter|nav-panel|mini-toc|toc-numbered-mark|sphinxsidebar|related|"
-                          r"footer|headerlink|navigation|toctree-wrapper|copiable-link)(\s|$)")
+                          r"footer|footnote-body-heading|footnotes-heading|contents-heading|headerlink|navigation|toctree-wrapper|copiable-link)(\s|$)")
+
+
+# Names, dates and subtitles of a title page: big letters, but not headings of the text.
+TITLE_PAGE = re.compile(r"(^|\s)(author|othercredit|editor|corpauthor|collab|subtitle|date|pubdate|releaseinfo|revhistory)(\s|$)")
 
 
 class Unit:
@@ -90,7 +94,11 @@ class Walker:
             self.flush(state)
             inner = dict(state)
             if re.fullmatch(r"h[1-6]", name):
-                inner["kind"], inner["level"] = "h", int(name[1])
+                parent = node.getparent()
+                if TITLE_PAGE.search(node.get("class") or "") or TITLE_PAGE.search(parent.get("class") or ""):
+                    inner["kind"] = "p"
+                else:
+                    inner["kind"], inner["level"] = "h", int(name[1])
             elif name == "pre":
                 inner["kind"] = "pre"
             elif name == "svg":
@@ -224,6 +232,18 @@ def read_pdf(path, bands=None, known=()):
         line.alone = not any(other is not line and min(other.y1, line.y1) - max(other.y0, line.y0) > 0.5 * (line.y1 - line.y0)
                              for other in near)
     return len(pages), lines
+
+
+def second_reading(path):
+    """All words of the PDF as pdfminer reads them. Calibre reads PDFs with poppler too, so poppler alone must not
+    decide what a PDF contains: it loses text behind instructions it cannot parse, and Calibre loses the same text."""
+    import logging
+    from pdfminer.high_level import extract_text
+    logging.disable(logging.CRITICAL)
+    try:
+        return tokens(extract_text(path))
+    except Exception:
+        return []
 
 
 def in_band(line, bands):

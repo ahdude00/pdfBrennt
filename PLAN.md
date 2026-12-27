@@ -88,7 +88,7 @@ Ekran iki çıktı sunar. **Rahat oku** yeniden akan, **Düzeni koru** sayfa dü
 
 - `src/epub/extract.js` PDF’yi PDF.js ile sayfada, parça parça okur: yazılar, çizimler, resimler, yazı tipleri, bağlantılar ve varsa belge yapısı.
 - `src/epub/layout` okuma sırasını, başlıkları, paragrafları, listeleri, tabloları, notları ve yinelenen üstbilgi ile altbilgileri bulur. `src/epub/audit.js` yerleştirilen kelime ve resimleri kaynakla karşılaştırır; eksik kalan her öğe sayfa numarasıyla rapora girer.
-- `src/epub/flow.js`, `src/epub/fixed.js` ve `src/epub/package.js` EPUB dosyasını yazar. Dönüşüm ekranı `src/epub/convert.js`, worker tarafı `src/epub/engine.js` içindedir. Okunan sayfalar worker’a parçalar halinde gönderilir, **Durdur** kaynak belgeyi kapatır ve worker’daki kitabı bırakır.
+- `src/epub/flow.js`, `src/epub/fixed.js` ve `src/epub/package.js` EPUB dosyasını yazar. Dönüşüm ekranı `src/epub/convert.js`, worker tarafı `src/epub/engine.js` içindedir. Okunan sayfalar worker’a parçalar halinde gönderilir. Her kitap `src/pdf-worker.js` içinde kendi worker’ında hazırlanır; **Durdur** kaynak belgeyi kapatır ve bu worker’ı hemen sonlandırır. İç içe worker açamayan tarayıcıda kitap aynı worker’da hazırlanır, çalışan adım bitince durur.
 - Metin içermeyen sayfalar seçimde bulunur ve mevcut metin tanıma (`src/ocr/recognize.js`) dönüşümden önce çalıştırılır.
 
 TODO (ana oturum): ölçülen kalite sayılarını buraya ekle (belgeler, paragraf, başlık, üstbilgi ve kelime oranları, ölçüm yöntemi ve tarih).

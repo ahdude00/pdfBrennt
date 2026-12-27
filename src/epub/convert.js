@@ -89,13 +89,17 @@ export async function inspectForEpub(file) {
     let checked = 0;
     let withoutText = 0;
     for (const number of spreadPages(pdf.numPages)) {
-      const page = await pdf.getPage(number);
-      const { items } = await page.getTextContent();
-      page.cleanup();
-      checked += 1;
-      let length = 0;
-      for (const { str } of items) length += str?.trim().length ?? 0;
-      if (length < leastText) withoutText += 1;
+      try {
+        const page = await pdf.getPage(number);
+        const { items } = await page.getTextContent();
+        page.cleanup();
+        checked += 1;
+        let length = 0;
+        for (const { str } of items) length += str?.trim().length ?? 0;
+        if (length < leastText) withoutText += 1;
+      } catch {
+        // A damaged page is named in the report. It does not keep the others from being converted.
+      }
       if (performance.now() > deadline) break;
     }
     return {
@@ -103,7 +107,7 @@ export async function inspectForEpub(file) {
       title: bookTitle(info?.Title) || bookTitle(metadata?.get("dc:title")),
       author: bookAuthor(info?.Author) || bookAuthor(Array.isArray(creator) ? creator.join(", ") : creator),
       // A cover or a few pictures that fill a page are no reason to offer text recognition.
-      scan: { likely: withoutText > Math.max(checked * 0.1, checked > 10 ? 2 : 0), whole: withoutText === checked },
+      scan: { likely: withoutText > Math.max(checked * 0.1, checked > 10 ? 2 : 0), whole: checked > 0 && withoutText === checked },
     };
   } finally {
     await close().catch(() => {});
@@ -185,7 +189,8 @@ export async function convertPdfToEpub(file, { mode = "flow", title = "", author
 
     progress("Sayfa düzeni inceleniyor");
     const pageCount = model.pages.length;
-    if (!pageCount || model.warnings.filter(({ code }) => code === "page").length >= pageCount) throw conversionError(new Error("No page could be read."));
+    // A damaged page can still hold something. Only a book of nothing but empty damaged pages is refused.
+    if (model.warnings.some(({ code }) => code === "page") && model.pages.every(({ items }) => !items.length)) throw conversionError(new Error("No page could be read."));
     const fallback = file.name.replace(/\.pdf$/i, "");
     await sendModel(step, { ...model, title: title.trim() || fallback, author: author.trim() });
     progress(mode === "flow" ? "Başlıklar, paragraflar ve görseller sıralanıyor" : "Sayfalar yazılıyor");

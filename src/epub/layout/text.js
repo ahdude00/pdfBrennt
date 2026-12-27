@@ -28,7 +28,7 @@ export function romanValue(text) {
 }
 
 // Markers that open an item of a list. "strong" ones are no ordinary characters of a sentence.
-const strongBullet = /^([•◦▪▫‣⁃●○■□◆◇➢➤►▸▶✓✔❖∙⦁\uf0b7\uf0a7\uf0d8\uf0fc\uf076\uf02d\uf06f\uf0a8])\s*/u;
+const strongBullet = /^([•◦▪▫‣⁃●○■□◆◇♦➢➤➔►▸▶✓✔❖✦★☆∙⋅∘⦁\uf0b7\uf0a7\uf0d8\uf0fc\uf076\uf02d\uf06f\uf0a8])\s*/u;
 const weakBullet = /^([-–—*·+−])(\s+|$)/u;
 const numbered = /^(\(?)((?:\p{Nd}{1,3})|[ivxlcdm]{1,6}|\p{L})([.)])(\)?)(?:\s+|$)/iu;
 
@@ -64,7 +64,7 @@ export function readTitleNumber(text) {
   return { parts: match[1].split("."), dotted: !!match[2], length: match[0].length };
 }
 
-export const titleLabel = /^(chapter|part|appendix|section|book|bölüm|kısım|kitap|ek|ünite|kesim|fasıl|kapitel|teil|anhang|chapitre|partie|capítulo|parte)\s+([\p{Nd}]{1,3}|[IVXLC]+|[A-Z]|one|two|three|four|five|six|seven|eight|nine|ten)\b\.?:?\s*$/iu;
+export const titleLabel = /^(chapter|part|appendix|section|book|bölüm|kısım|kitap|ek|ünite|kesim|fasıl|kapitel|teil|anhang|chapitre|partie|annexe|cap[íi]tulo|ap[ée]ndice|anexo|parte|capitolo|appendice)\s+([\p{Nd}]{1,3}|[IVXLC]+|[A-Z]|one|two|three|four|five|six|seven|eight|nine|ten)\b\.?:?\s*$/iu;
 export const titleLabelFirst = /^\s*(([\p{Nd}]{1,2}|[IVXLC]+)\s*\.\s*|(birinci|ikinci|üçüncü|dördüncü|beşinci|altıncı|yedinci|sekizinci|dokuzuncu|onuncu)\s+)(bölüm|kısım|kitap|ünite|kesim)\s*:?\s*$/iu;
 
 export const captionStart = /^\s*(şekil|sekil|tablo|çizelge|cizelge|resim|grafik|harita|görsel|fotoğraf|figure|fig\.|table|chart|image|photo|map|listing|abbildung|abb\.|tabelle|tableau|figura|tabla)\s*[-–]?\s*((\p{Nd}+|[IVXLC]+|[A-Z])([.\-–]\p{Nd}+)*)\s*([.:)\-–—|]|\s|$)/iu;

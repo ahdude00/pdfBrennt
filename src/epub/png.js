@@ -265,11 +265,54 @@ export class PdfBytes {
     const found = number && this.#stream(number, generation || 0);
     if (!found) return null;
     const dictionary = found.dictionary.replace(/\/DecodeParms\s*(\[\s*null\s*\]|null)|\/Decode\s*\[(\s*0(\.0)?\s+1(\.0)?)+\s*\]/g, "");
-    if (!/\/(Filter|F)\s*\[?\s*\/DCT(Decode)?\s*(\]|\/|>|$)/.test(dictionary)) return null;
-    if (/\/Filter\s*\[\s*\/\w+\s*\/|\/(Decode|D|DecodeParms|DP|SMask|Mask)[\s/[<\d]/.test(dictionary)) return null;
+    const filters = (/\/(?:Filter|F)\s*(\/\w+|\[[^\]]*\])/.exec(dictionary)?.[1].match(/\w+/g) ?? []);
+    if (!/^DCT(Decode)?$/.test(filters.pop())) return null;
+    if (/\/(Decode|D|DecodeParms|DP|SMask|Mask)[\s/[<\d]/.test(dictionary)) return null;
     const components = this.#plainColors(dictionary);
-    return components && cleanJpeg(found.data, { components, width, height });
+    if (!components) return null;
+    try {
+      const data = filters.reduce(unpack, found.data);
+      return data && cleanJpeg(data, { components, width, height });
+    } catch {
+      return null;
+    }
   }
+}
+
+// Some programs pack the JPEG once more.
+function unpack(data, filter) {
+  if (!data) return null;
+  if (/^(FlateDecode|Fl)$/.test(filter)) return unzlibSync(data);
+  if (!/^(ASCII85Decode|A85)$/.test(filter)) return null;
+  const output = new Uint8Array(Math.ceil(data.length / 5) * 4 + 4);
+  let length = 0;
+  let value = 0;
+  let count = 0;
+  const flush = bytes => {
+    for (let index = 0; index < bytes; index += 1) output[length + index] = Math.floor(value / 256 ** (3 - index)) & 0xff;
+    length += bytes;
+    value = 0;
+    count = 0;
+  };
+  for (const byte of data) {
+    if (byte === 0x7e) break; // "~>" ends the data.
+    if (byte <= 0x20) continue;
+    if (byte === 0x7a && !count) {
+      flush(4);
+      continue;
+    }
+    if (byte < 0x21 || byte > 0x75) return null;
+    value = value * 85 + byte - 0x21;
+    count += 1;
+    if (count === 5) flush(4);
+  }
+  if (count > 1) {
+    const bytes = count - 1;
+    for (; count < 5; count += 1) value = value * 85 + 84;
+    flush(bytes);
+  }
+  // A "z" stands for four bytes, so the estimate can be too small.
+  return length <= output.length ? output.subarray(0, length) : null;
 }
 
 // Checks the headers and removes what a PDF ignores but a browser obeys: the turn in the camera

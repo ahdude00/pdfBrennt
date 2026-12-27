@@ -70,7 +70,7 @@ function scriptOf(item, line) {
   const lift = line.base - item.base;
   const small = item.size < line.size * 0.87;
   if (lift > line.size * (small ? 0.12 : 0.26)) return "sup";
-  if (-lift > line.size * (small ? 0.07 : 0.2)) return "sub";
+  if (-lift > line.size * (small ? 0.07 : 0.25)) return "sub";
   return null;
 }
 
@@ -128,9 +128,12 @@ function addressGoesOn(runs, next, link, nextMono) {
   const tail = /\S+$/.exec(runs.slice(-4).map(run => run.text).join(""))?.[0] || "";
   const head = /^\S+/.exec(next)?.[0] || "";
   // A path in a type of fixed width is cut after a stroke or a dot.
-  if (last?.mono && nextMono && /\/|_/.test(tail) && /[/_.]$/.test(tail) && !/^\p{Lu}/u.test(head)) return true;
+  if (last?.mono && nextMono && /\S[/_.]$/.test(tail) && !/\.\.$/.test(tail) && (/^[a-z\d]/.test(head) || /[/_]/.test(tail) && !/^\p{Lu}/u.test(head))) return true;
   if (!/(?:https?:\/\/|www\.|ftp:\/\/)/i.test(tail)) return false;
-  if (link?.url && sameTarget(link, last.link)) return link.url.replace(/^mailto:/, "").includes(tail.replace(/^.*?(?=https?:|www\.|ftp:)/i, "").slice(-12) + head.replace(/[)\].,;:]+$/, "").slice(0, 6));
+  if (link?.url && sameTarget(link, last.link)) {
+    const seam = tail.replace(/^.*?(?=https?:|www\.|ftp:)/i, "").slice(-12) + head.replace(/[)\].,;:]+$/, "").slice(0, 6);
+    if (link.url.toLowerCase().includes(seam.toLowerCase())) return true;
+  }
   if (/[/_=&?%#]$/.test(tail)) return !/^[\p{Lu}(]/u.test(head) || /[/=]/.test(head);
   return /^[/?&=#%]/.test(head) || (/[-.]$/.test(tail) && /[/.=]/.test(head) && startsPlain(head));
 }

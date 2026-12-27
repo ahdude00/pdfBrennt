@@ -131,7 +131,7 @@ test("flow: every kind of block", () => {
     heading(1, "Bir", "h1"),
     paragraph("Metin ", run("kalın", { bold: true }), " ", run("eğik", { italic: true }), run("2", { sup: true }), run("n", { sub: true }), run("kod", { mono: true })),
     { ...paragraph("Orta"), align: "center" }, { ...paragraph("Sağ"), align: "right" },
-    { type: "list", ordered: true, start: 4, style: "a", page: 1, items: [{ runs: [run("dört")] }, { runs: [run("beş")], children: { ordered: false, items: [{ runs: [run("iç")] }] } }] },
+    { type: "list", ordered: true, start: 4, numbering: "a", page: 1, items: [{ runs: [run("dört")] }, { runs: [run("beş")], children: { ordered: false, items: [{ runs: [run("iç")] }] } }] },
     { type: "code", lines: ["if (a < b) {", "", "  c & d", "}"], page: 1 },
     { type: "table", caption: [run("Tablo 1")], page: 2, rows: [
       [cell("Ad", { header: true }), cell("Sayı", { header: true, colSpan: 2 })],
