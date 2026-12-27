@@ -2,6 +2,7 @@ import { zipSync } from "fflate";
 import { catalog, escapeHtml, home, icon, iconTile, renderCatalog } from "./ui.js";
 import { convertScreen, editScreen, epubScreen, imageScreen, imageSelectionSummary, mergeScreen, ocrScreen, splitScreen, thumbnailSize } from "./screens.js";
 import { showAnnouncement } from "./announcement.js";
+import { loadPart } from "./epub/load.js";
 import { formatRange, parseRange } from "./page-ranges.js";
 import { runPdfOperation } from "./pdf-client.js";
 import { applyPageEdit, hasPageEdits, moveEditedPage, resetPageEdits, toggleEditedPage } from "./page-editor.js";
@@ -332,7 +333,7 @@ async function loadFiles(key, files) {
           }
           view.files.push(attachment);
         } else if (key === "epub") {
-          const { inspectForEpub } = await import("./epub/convert.js");
+          const { inspectForEpub } = await loadPart(import("./epub/convert.js"));
           const { title, author, ...features } = await inspectForEpub(file);
           view.file = Object.assign(attachment, features);
           Object.assign(view, { title, author });
@@ -588,7 +589,7 @@ async function processFiles(key, { bridge = false, recognize } = {}) {
       const { signal } = view.stop;
       renderActive(key);
       focusStop(key);
-      const { convertPdfToEpub } = await import("./epub/convert.js");
+      const { convertPdfToEpub } = await loadPart(import("./epub/convert.js"));
       const [file, options] = request.args;
       const { type, preview: previewHtml, ...book } = await convertPdfToEpub(file, { ...options, progress: text => showProgress(key, view, text), signal });
       result = { ...book, previewHtml, mimeType: type, recognized: options.recognize };

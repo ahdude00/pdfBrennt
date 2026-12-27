@@ -74,6 +74,15 @@ test("a lost picture is named, the photo behind recognized text is not", () => {
   assert.deepEqual(audit([scan], [block("Metin")]).images, { source: 1, placed: 0, omitted: 1, missing: [] });
 });
 
+test("a book that lost all its words is told in reasonable time", () => {
+  const pages = Array.from({ length: 160 }, (_, page) => paragraph(60, 42, { seed: page * 7 }));
+  const other = block(pages.flat().map(item => item.text.replace(/[aeı]/g, "q")).join(" "));
+  const start = performance.now();
+  const { words } = audit(pages, [other]);
+  assert.ok(performance.now() - start < 8000);
+  assert.ok(words.missing.length > words.source * 0.5);
+});
+
 test("the layout fills the report", () => {
   const { report } = layout([paragraph(60, 6), paragraph(60, 6, { seed: 3 })]);
   assert.equal(report.pages, 2);

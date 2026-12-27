@@ -360,3 +360,39 @@ test("preview: complete in itself, without scripts, links or requests", () => {
   assert.ok(small.length < 200_000);
   assert.match(small, /Resim önizlemeye sığmadı[^<]*Harita[\s\S]*Sonra/u);
 });
+
+test("flow: what several fragments share is written once, with an id of its own", () => {
+  const model = makeModel({ pages: [{ number: 1, width: 600, height: 800, items: [], links: [], defs: new Map([
+    ["c1", '<clipPath id="c1"><path d="M0 0H9V9Z"/></clipPath>'], ["c2", '<mask id="c2"><g clip-path="url(#c1)"><path d="M1 1H9V9Z"/></g></mask>'], ["c3", '<clipPath id="c3"><path d="M7 7H9V9Z"/></clipPath>'],
+  ]) }] });
+  const book = { title: "Deneme", author: null, language: "tr", report: {}, blocks: [drawing(['<g mask="url(#c2)"><path d="M0 0H5"/></g>', '<g mask="url(#c2)"><path d="M0 0H6"/></g>'])] };
+  const html = strFromU8(unzipSync(writeFlowEpub(model, book, { now: new Date(0) }))["EPUB/part-001.xhtml"]);
+  assert.equal(html.match(/<mask /gu).length, 1);
+  assert.equal(html.match(/<clipPath /gu).length, 1, "c3 is not needed");
+  const [, mask] = /<mask id="(\w+)"/u.exec(html);
+  assert.equal(html.split(`mask="url(#${mask})"`).length, 3);
+  assert.match(html, new RegExp(`clip-path="url\\(#${/<clipPath id="(\w+)"/u.exec(html)[1]}\\)"`, "u"));
+  assert.match(previewFlow(model, book), /<mask id/u);
+});
+
+test("preview: a page whose pictures do not fit is not shown empty", () => {
+  const image = number => ({ type: "image", svg: `<image href="images/big${number}.png" width="1" height="1"/>` });
+  const page = (number, items) => ({ number, width: 600, height: 800, links: [], items });
+  const file = { type: "image/png", width: 1, height: 1, bytes: new Uint8Array(600_000) };
+  const model = makeModel({ images: new Map([1, 2, 3].map(number => [`big${number}.png`, file])), pages: [1, 2, 3].map(number => page(number, [image(number)])) });
+  const html = previewFixed(model, { size: 1_900_000 });
+  assert.equal(html.match(/<svg /gu).length, 2);
+  assert.equal(html.match(/<image /gu).length, 2);
+  assert.match(html, /Önizleme burada bitiyor/u);
+  const small = previewFixed(model, { size: 100_000 });
+  assert.equal(small.match(/<svg /gu).length, 1);
+  assert.match(small, /önizlemeye sığmadı/u);
+});
+
+test("links: a very long address does not hold up the book", () => {
+  const start = performance.now();
+  const url = safeUrl(`https://ornek.example/#${"aaaa#".repeat(20_000)}`);
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(url, `https://ornek.example/#${"aaaa%23".repeat(20_000)}`);
+  assert.equal(safeUrl("https://ornek.example/a?b=1#c#d"), "https://ornek.example/a?b=1#c%23d");
+});

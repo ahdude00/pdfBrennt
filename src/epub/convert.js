@@ -5,18 +5,14 @@ import { getDocument, OPS, PasswordException, PermissionFlag } from "pdfjs-dist/
 import { openPdfDocument } from "../pdf-preview.js";
 import { runPdfOperation } from "../pdf-client.js";
 import { extractOptions, extractPdf } from "./extract.js";
+import { conversionError, makeBook, stopped, untilAborted } from "./job.js";
+import { loadPart, notLoaded } from "./load.js";
 
 const maxFileSize = 200 * 1024 * 1024;
 // A page with less text than this has nothing to read in an e-book.
 const leastText = 20;
 // Long books are not read twice in full. The pages that are checked lie across the whole book.
 const checkTime = 2500;
-// What goes to the worker at once, so that copying it does not hold up the page.
-const pagesPerStep = 8;
-const bytesPerStep = 8 * 1024 * 1024;
-
-const stopped = () => new Error("Dönüştürme durduruldu.");
-const tooLarge = "Bu PDF, cihazın belleği için çok büyük. “PDF Ayır” ile bölüp parçaları ayrı ayrı dönüştürebilirsiniz.";
 
 function assetUrl(directory) {
   return new URL(`${import.meta.env.BASE_URL}pdfjs/${directory}/`, document.baseURI).href;
@@ -34,17 +30,14 @@ async function openForReading(source) {
   });
 }
 
+// pdf.js reports a missing worker file like this.
+const readerMissing = error => /fake worker|dynamically imported module|importing a module script|failed to fetch/i.test(error?.message);
+
 function openError(error) {
+  if (readerMissing(error)) return new Error(notLoaded, { cause: error });
   return new Error(error instanceof PasswordException
     ? "Şifreli PDF açılamadı. Önce PDF’nin kilidini açın."
     : "PDF açılamadı. Geçerli ve okunabilir bir PDF seçin.", { cause: error });
-}
-
-// What went wrong inside is no message for the visitor.
-function conversionError(cause) {
-  const memory = /out of memory|allocation|invalid (typed )?(array|string) (buffer )?length|DataCloneError/i.test(`${cause?.name} ${cause?.message}`);
-  return new Error(memory ? tooLarge
-    : "Bu PDF e-kitaba çevrilemedi. Diğer okuma seçeneğini deneyin. Yine olmazsa PDF’yi oluşturan programda yeniden kaydedin.", { cause });
 }
 
 // Titles that a program wrote by itself, such as "Microsoft Word - rapor.docx", are no book titles.
@@ -77,7 +70,9 @@ function spreadPages(count) {
 
 export async function inspectForEpub(file) {
   if (file.size > maxFileSize) throw new Error("Dosya çok büyük. En çok 200 MB’lık bir PDF seçin. Büyük belgeleri “PDF Ayır” ile bölebilirsiniz.");
-  const { pdf, close } = await openPdfDocument(file);
+  const { pdf, close } = await openPdfDocument(file).catch(error => {
+    throw readerMissing(error.cause) ? new Error(notLoaded, { cause: error }) : error;
+  });
   try {
     const permissions = await pdf.getPermissions().catch(() => null);
     if (permissions && !new Set(permissions).has(PermissionFlag.COPY)) {
@@ -114,60 +109,15 @@ export async function inspectForEpub(file) {
   }
 }
 
-// Ends the wait when the visitor stops. The work itself ends in the `finally` blocks.
-function untilAborted(signal) {
-  let onAbort;
-  const aborted = new Promise((resolve, reject) => {
-    onAbort = () => reject(stopped());
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
-  });
-  aborted.catch(() => {});
-  return {
-    race: promise => {
-      promise.catch(() => {});
-      return Promise.race([promise, aborted]);
-    },
-    end: () => signal?.removeEventListener("abort", onAbort),
-  };
-}
-
-let nextJob = 0;
-
-// Sends the pages and pictures in portions and frees each portion on the page.
-async function sendModel(step, model) {
-  const { pages, images, ...rest } = model;
-  await step("start", rest);
-  while (pages.length) await step("add", { pages: pages.splice(0, pagesPerStep) });
-  let portion = new Map();
-  let size = 0;
-  for (const [name, image] of images) {
-    portion.set(name, image);
-    images.delete(name);
-    size += image.bytes.length;
-    if (size < bytesPerStep) continue;
-    await step("add", { images: portion });
-    portion = new Map();
-    size = 0;
-  }
-  if (portion.size) await step("add", { images: portion });
-}
-
 export async function convertPdfToEpub(file, { mode = "flow", title = "", author = "", recognize = false, progress: show = () => {}, signal } = {}) {
   const wait = untilAborted(signal);
   // Work that is still ending after a stop must not write over the next status line.
   const progress = text => { if (!signal?.aborted) show(text); };
   const warnings = [];
-  const job = ++nextJob;
-  let started = false;
-  const step = (name, data) => {
-    started = true;
-    return wait.race(runPdfOperation("epub", name, job, data)).catch(error => { throw conversionError(error); });
-  };
   try {
     let source = file;
     if (recognize) {
-      const { recognizePdf } = await wait.race(import("../ocr/recognize.js"));
+      const { recognizePdf } = await wait.race(loadPart(import("../ocr/recognize.js")));
       const recognized = await recognizePdf(file, { progress: text => progress(`Yazılar tanınıyor · ${text}`), signal });
       source = recognized.bytes;
       // The first line describes the searchable PDF, which nobody sees here.
@@ -192,15 +142,15 @@ export async function convertPdfToEpub(file, { mode = "flow", title = "", author
     // A damaged page can still hold something. Only a book of nothing but empty damaged pages is refused.
     if (model.warnings.some(({ code }) => code === "page") && model.pages.every(({ items }) => !items.length)) throw conversionError(new Error("No page could be read."));
     const fallback = file.name.replace(/\.pdf$/i, "");
-    await sendModel(step, { ...model, title: title.trim() || fallback, author: author.trim() });
-    progress(mode === "flow" ? "Başlıklar, paragraflar ve görseller sıralanıyor" : "Sayfalar yazılıyor");
-    const { bytes, preview, report } = await step("finish", { mode, now: Date.now() });
-    started = false;
+    const { bytes, preview, report } = await makeBook({ ...model, title: title.trim() || fallback, author: author.trim() }, { mode, now: Date.now() }, {
+      run: (...args) => runPdfOperation("epub", ...args),
+      signal,
+      sent: () => progress(mode === "flow" ? "Başlıklar, paragraflar ve görseller sıralanıyor" : "Sayfalar yazılıyor"),
+    });
     return { name: `${fallback || "kitap"}.epub`, bytes, type: "application/epub+zip", pageCount, mode, warnings, report, preview };
   } catch (error) {
     throw signal?.aborted ? stopped() : error;
   } finally {
     wait.end();
-    if (started) void runPdfOperation("epub", "cancel", job).catch(() => {});
   }
 }

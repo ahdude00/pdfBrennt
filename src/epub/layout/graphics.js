@@ -87,6 +87,7 @@ export function sortGraphics(page, segments, size) {
   const graphics = page.items.filter(item => item.type !== "text" && item.box[2] > 0 && item.box[3] > 0 && item.box[0] < page.width && item.box[1] < page.height);
   const parts = [];
   const quiet = [];
+  const letters = segments.flatMap(segment => segment.items);
   const uprights = graphics.filter(item => item.type === "path" && !isPageBackground(item, page)).flatMap(item => readLines(item).upright);
   for (const item of graphics) {
     if (item.type === "path") {
@@ -97,7 +98,7 @@ export function sortGraphics(page, segments, size) {
         continue;
       }
       if (toRule(item) === "level" && width(item.box) < size * 0.8 && fillsGap(item, segments)) continue;
-      const stroke = mayBeStroke(item) ? markStrokes(item, segments, uprights, size) : null;
+      const stroke = mayBeStroke(item) ? markStrokes(item, letters, uprights, size) : null;
       if (stroke === "unsure") result.unsureStrokes += 1;
       if (stroke || (toRule(item) === "level" && decoratesText(item, segments))) {
         quiet.push(item);

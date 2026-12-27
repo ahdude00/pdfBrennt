@@ -641,6 +641,18 @@ test("links inside the PDF lead to the heading they mean", () => {
   assert.equal(link.target, of(book, "heading")[0].id);
 });
 
+test("one paragraph over very many pages is joined without the time growing out of hand", () => {
+  const pages = Array.from({ length: 160 }, (_, page) => paragraph(60, 42, { open: true, seed: page * 7 }).map((item, index) => index ? item : { ...item, text: item.text.toLowerCase() }));
+  const start = performance.now();
+  const book = layout(pages);
+  // About a second on a slow machine; work that grows with the paragraph took over twenty.
+  assert.ok(performance.now() - start < 8000);
+  assert.equal(kinds(book), "paragraph");
+  assert.equal(book.blocks[0].runs.length, 1);
+  assert.equal(plain(book.blocks[0].runs), pages.flat().map(item => item.text.trim()).join(" "));
+  assert.equal(book.report.words.missing.length, 0);
+});
+
 test("an empty document and empty pages do no harm", () => {
   assert.deepEqual(buildBook(makeModel([])).blocks, []);
   assert.equal(kinds(layout([[], paragraph(60, 5), []])), "paragraph");

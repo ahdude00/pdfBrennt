@@ -96,8 +96,9 @@ test("links surround their text or lie over the page, and unsafe ones are droppe
 });
 
 test("neighbours share a clip, a clip in the middle keeps its place", () => {
-  const clip = (id, shape, inner) => ({ type: "path", box: [0, 0, 9, 9], fill: "#000000", stroke: null, width: 0, mark: null, svg: `<clipPath id="c${id}"><path d="${shape}"/></clipPath><g clip-path="url(#c${id})">${inner}</g>` });
-  const xhtml = open(book([page([clip(1, "M0 0H9", "<path d=\"M1 1\"/>"), clip(2, "M0 0H9", "<path d=\"M2 2\"/>"), clip(3, "M5 5H9", "<path d=\"M3 3\"/>")])])).read("page-1.xhtml");
+  const clip = (id, inner) => ({ type: "path", box: [0, 0, 9, 9], fill: "#000000", stroke: null, width: 0, mark: null, svg: `<g clip-path="url(#c${id})">${inner}</g>` });
+  const defs = new Map([1, 2, 3].map(id => [`c${id}`, `<clipPath id="c${id}"><path d="M${id} 0H9V9"/></clipPath>`]));
+  const xhtml = open(book([page([clip(1, "<path d=\"M1 1\"/>"), clip(1, "<path d=\"M2 2\"/>"), clip(2, "<path d=\"M3 3\"/>")], { defs })])).read("page-1.xhtml");
   checkMarkup(xhtml);
   assert.equal(xhtml.match(/<clipPath/g).length, 2);
   assert.match(xhtml, /<g clip-path="url\(#c1\)">\s*<path d="M1 1"\/>\s*<path d="M2 2"\/><\/g>/);
@@ -106,9 +107,9 @@ test("neighbours share a clip, a clip in the middle keeps its place", () => {
 test("pictures are stored when a page shows them, with what the PDF says about them", () => {
   const image = { type: "image", name: "img1.png", box: [0, 0, 50, 50], mark: "p1R_mc0", svg: '<image href="images/img1.png" x="0" y="0" width="50" height="50" preserveAspectRatio="none"/>' };
   const file = { width: 1, height: 1, type: "image/png", bytes: new Uint8Array([1, 2, 3]) };
-  const structure = { role: "Root", children: [{ role: "Figure", alt: 'Bir "resim"', children: [{ id: "p1R_mc0" }] }] };
+  const structure = { role: "Root", children: [{ role: "Figure", alt: 'Bir "resim" 100$\'dan $& $`', children: [{ id: "p1R_mc0" }] }] };
   const { read, files } = open(book([page([image], { structure })], { images: new Map([["img1.png", file], ["img2.png", file]]) }));
-  assert.match(read("page-1.xhtml"), /<image role="img" aria-label="Bir &quot;resim&quot;" xlink:href="images\/img1\.png"/);
+  assert.match(read("page-1.xhtml"), /<image role="img" aria-label="Bir &quot;resim&quot; 100\$'dan \$&amp; \$`" xlink:href="images\/img1\.png"/);
   assert.deepEqual([...files["EPUB/images/img1.png"]], [1, 2, 3]);
   assert.equal(files["EPUB/images/img2.png"], undefined);
 });

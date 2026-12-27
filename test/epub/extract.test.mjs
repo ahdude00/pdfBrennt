@@ -6,7 +6,7 @@ import fontkitModule from "@pdf-lib/fontkit";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { extractOptions, extractPdf } from "../../src/epub/extract.js";
 import { readableText } from "../../src/epub/fonts.js";
-import { encodePng } from "../../src/epub/png.js";
+import { encodePng, inflate } from "../../src/epub/png.js";
 import { makePdf, trueTypeObjects } from "./make-pdf.mjs";
 
 const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIABADAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDxqvyQ/wBCzR/4U3/1F/8AyW/+zr+nP+I3f9S7/wAq/wD3M/x//t3/AKdfj/wD/9k=", "base64");
@@ -22,6 +22,16 @@ async function extract(bytes, { open = {}, ...options } = {}) {
   } finally {
     await task.destroy();
   }
+}
+
+// What an item refers to: its clips, masks, gradients and patterns, and their own in turn.
+function definitions(page, item) {
+  let found = "";
+  for (const [, id] of item.svg.matchAll(/url\(#(\w+)\)/g)) {
+    assert.ok(page.defs.has(id), `#${id} is defined on the page`);
+    found += page.defs.get(id) + definitions(page, { svg: page.defs.get(id) });
+  }
+  return found;
 }
 
 // Collects the glyphs a page uses, so that only those get widths and letters.
@@ -233,7 +243,7 @@ test("invisible text is kept and stays invisible", async () => {
 test("text used as a clip cuts what follows", async () => {
   const { pages: [page] } = await onePageOfText(f => `q BT /F 40 Tf 7 Tr 20 100 Td ${f.text("O")} Tj ET 1 0 0 rg 0 0 200 200 re f Q 0 0 5 5 re f`);
   const [cut, free] = page.items.filter(item => item.type === "path");
-  assert.match(cut.svg, /<clipPath id="\w+"><text /);
+  assert.match(definitions(page, cut), /<clipPath [^>]*><text /);
   assert.ok(cut.box[2] < 60);
   assert.doesNotMatch(free.svg, /clip/);
 });
@@ -294,9 +304,7 @@ test("lines, clips and form objects", async () => {
   assert.doesNotMatch(inside.svg, /clip/, "a clip around the whole drawing says nothing");
   assert.deepEqual(cut.box, [90, 90, 110, 110]);
   assert.deepEqual(half.box, [0, 180, 50, 200]);
-  assert.match(triangle.svg, /<clipPath id="\w+"><path d="M0 200H50L0 150Z"\/>/);
-  const ids = page.items.flatMap(({ svg }) => [...svg.matchAll(/ id="(\w+)"/g)].map(([, id]) => id));
-  assert.equal(new Set(ids).size, ids.length);
+  assert.match(definitions(page, triangle), /^<clipPath [^>]*><path d="M0 200H50L0 150Z"\/><\/clipPath>$/);
 });
 
 test("transparency, blending and transparent groups", async () => {
@@ -329,18 +337,20 @@ test("gradients, patterns, meshes and soft masks", async () => {
   const resources = "/Shading << /A @axial /R @radial /M @mesh >> /Pattern << /P @pattern /T @tiles >> /ExtGState << /S @masked >>";
   const model = await onePage("q 0 0 50 50 re W n /A sh Q q 0 0 100 100 re W n /R sh Q /M sh /Pattern cs /P scn 0 0 10 10 re f /T scn 0 0 100 100 re f 0 0 8 8 re f q /S gs 0 g 0 0 9 9 re f 20 20 9 9 re f Q", { objects, resources });
   const [axial, radial, meshImage, filled, tiled, single, masked, again] = model.pages[0].items;
-  assert.match(axial.svg, /<linearGradient id="(\w+)".*<path [^>]*fill="url\(#\1\)"/);
-  assert.match(radial.svg, /<radialGradient .*stop-opacity="0"/);
+  const page = model.pages[0];
+  assert.match(axial.svg, /<path [^>]*fill="url\(#\w+\)"/);
+  assert.match(definitions(page, axial), /^<linearGradient id="\w+"/);
+  assert.match(definitions(page, radial), /<radialGradient .*stop-opacity="0"/);
   assert.equal(meshImage.type, "image");
   const { width, height, pixels } = readPng(model.images.get(meshImage.name).bytes);
   assert.equal(pixels[0], "0,0,0,0");
   const [red, green, blue] = pixels[Math.floor(height * 0.66) * width + (width >> 1)].split(",").map(Number);
   assert.ok(red > 50 && green > 50 && blue > 50, "the colours of the corners meet in the middle");
   assert.match(filled.svg, /fill="url\(#/);
-  assert.match(tiled.svg, /<pattern .*fill="#ff0000".*<\/pattern><path/);
+  assert.match(definitions(page, tiled), /<pattern .*fill="#ff0000".*<\/pattern>/);
   assert.deepEqual([single.fill, single.box], ["#ff0000", [0, 195, 5, 200]], "a single tile is drawn directly");
-  assert.match(masked.svg, /<mask id="(\w+)".*<g mask="url\(#\1\)">/);
-  assert.notEqual(/<mask id="(\w+)"/.exec(masked.svg)[1], /<mask id="(\w+)"/.exec(again.svg)[1]);
+  assert.match(definitions(page, masked), /^<mask .*#ffffff/);
+  assert.equal(/mask="[^"]*"/.exec(masked.svg)[0], /mask="[^"]*"/.exec(again.svg)[0], "one mask for both");
 });
 
 const picture = (more, data) => ({ dict: `/Type /XObject /Subtype /Image /BitsPerComponent 8 ${more}`, data });
@@ -475,4 +485,95 @@ test("a damaged page is reported and does not cost the others", async () => {
   assert.equal(model.pages.length, 2);
   assert.equal(model.pages[0].items.length, 1);
   assert.deepEqual([model.pages[1].items, model.warnings.map(({ code, page }) => [code, page])], [[], [["page", 2]]]);
+});
+
+test("a mask or clip is written once, however many pieces it cuts", async () => {
+  const marks = Array.from({ length: 300 }, (_, index) => `${(index * 7) % 190} ${(index * 13) % 190} 3 3 re f`).join("\n");
+  const wave = Array.from({ length: 600 }, (_, index) => `${(100 + 90 * Math.cos(index / 95)).toFixed(2)} ${(100 + 90 * Math.sin(index / 95)).toFixed(2)} ${index ? "l" : "m"}`).join("\n");
+  const objects = {
+    masked: "<< /SMask << /S /Luminosity /G @shape >> >>",
+    shape: { dict: "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >>", data: `1 g\n${marks}` },
+    tiles: { dict: "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 /Resources << >>", data: marks },
+  };
+  const resources = "/ExtGState << /M @masked >> /Pattern << /T @tiles >>";
+  const spread = Array.from({ length: 300 }, (_, index) => `/Pattern cs /T scn ${index % 9} 0 180 180 re f`).join("\n");
+  for (const content of [`/M gs 1 0 0 rg\n${marks}`, `${wave} h W n 1 0 0 rg\n${marks}`, spread]) {
+    const { pages: [page] } = await onePage(content, { objects, resources });
+    assert.ok(page.items.length > 250);
+    const size = page.items.reduce((sum, { svg }) => sum + svg.length, 0) + [...page.defs.values()].join("").length;
+    assert.ok(size < 150_000, `${size} characters for ${content.length}`);
+  }
+});
+
+test("a PDF that grows too large stops with a sentence, not with a crash", async () => {
+  const bytes = makePdf({ pages: [{ content: Array.from({ length: 100 }, (_, index) => `${index} 0 5 5 re f`).join("\n") }] });
+  await assert.rejects(extract(bytes, { limit: 2000 }), error => /çok büyük/.test(error.message) && /out of memory/i.test(error.name));
+  assert.equal((await extract(bytes, { limit: 20_000 })).pages[0].items.length, 100);
+});
+
+async function formPage(fields) {
+  const names = Object.keys(fields);
+  const objects = {
+    ...Object.fromEntries(names.map(name => [name, `<< /Type /Annot /Subtype /Widget /T (${name}) /F 4 /DA (/Helv 0 Tf 0 0 1 rg) /P @page1 ${fields[name]} >>`])),
+    acro: `<< /Fields [${names.map(name => `@${name}`).join(" ")}] /DR << /Font << /Helv @helv >> >> /DA (/Helv 0 Tf 0 g) >>`,
+    helv: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    apDrawn: { dict: "/Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /Helv @helv >> >>", data: "/Tx BMC BT /Helv 12 Tf 2 5 Td (Kendi cizimi) Tj ET EMC" },
+    apEmpty: { dict: "/Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << >>", data: "1 1 1 rg 0 0 100 20 re f" },
+  };
+  const model = await extract(makePdf({ objects, catalog: "/AcroForm @acro", pages: [{ content: "", more: `/Annots [${names.map(name => `@${name}`).join(" ")}]` }] }));
+  return { model, texts: textsOf(model.pages[0]).map(({ text }) => text), warnings: model.warnings.map(({ code, page }) => [code, page]) };
+}
+
+test("form values without a drawing of their own are shown", async () => {
+  const { model, texts, warnings } = await formPage({
+    name: "/FT /Tx /V (Ayse Yilmaz) /Rect [20 160 120 180]", empty: "/FT /Tx /V (Bos cizim) /AP << /N @apEmpty >> /Rect [20 130 120 150]",
+    drawn: "/FT /Tx /V (Kendi cizimi) /AP << /N @apDrawn >> /Rect [20 100 120 120]", blank: "/FT /Tx /Rect [20 90 120 99]",
+    choice: "/FT /Ch /Ff 131072 /Opt [[(06) (Ankara)] [(34) (Istanbul)]] /V (34) /Rect [20 70 120 88]",
+    checked: "/FT /Btn /V /Yes /AS /Yes /Rect [130 70 145 85]", open: "/FT /Btn /V /Off /AS /Off /Rect [150 70 165 85]",
+    long: "/FT /Tx /Ff 4096 /V (Bir iki uc dort bes alti yedi sekiz dokuz on) /Rect [20 10 80 66]", hidden: "/FT /Tx /F 2 /V (Gizli) /Rect [90 10 160 20]",
+  });
+  assert.deepEqual(texts.slice(0, 5).sort(), ["Ayse Yilmaz", "Bos cizim", "Istanbul", "Kendi cizimi", "✓"]);
+  assert.ok(texts.length > 6, "long text is broken into lines");
+  assert.equal(texts.slice(5).join(" "), "Bir iki uc dort bes alti yedi sekiz dokuz on");
+  assert.deepEqual(warnings, []);
+  const item = textsOf(model.pages[0]).find(({ text }) => text === "Ayse Yilmaz");
+  assert.ok(item.box[0] >= 20 && item.box[1] >= 20 && item.box[2] <= 120 && item.box[3] <= 40);
+  assert.equal(item.color, "#0000ff");
+  assert.ok(model.fonts.has(item.font));
+});
+
+test("passwords stay secret, and what cannot be shown is reported", async () => {
+  const { model, texts, warnings } = await formPage({ secret: "/FT /Tx /Ff 8192 /V (parolam) /Rect [20 160 120 180]" });
+  assert.deepEqual(texts, []);
+  assert.deepEqual(warnings, [["form", 1]]);
+  assert.doesNotMatch(JSON.stringify([model.pages, model.warnings]), /parolam/);
+});
+
+test("a JPEG is not cut when the PDF gives a wrong length", async () => {
+  const objects = { short: picture("/Width 16 /Height 8 /ColorSpace /DeviceRGB /Filter /DCTDecode", jpeg) };
+  const text = Buffer.from(makePdf({ objects, pages: [{ content: "q 64 0 0 32 10 100 cm /A Do Q", resources: "/XObject << /A @short >>" }] })).toString("latin1");
+  for (const length of ["300", "999"]) {
+    const { images } = await extract(new Uint8Array(Buffer.from(text.replace(`/Length ${jpeg.length}`, `/Length ${length}`), "latin1")));
+    const [image] = images.values();
+    assert.equal(image.type, "image/png");
+    assert.match(readPng(image.bytes).pixels.at(-1), /^\d+,1\d\d,/, "the last corner is still green");
+  }
+});
+
+test("a picture is never taken from a PDF that is attached", async () => {
+  const other = Buffer.from(jpeg);
+  other[other.length - 4] ^= 0x10;
+  const dict = `/Type /XObject /Subtype /Image /BitsPerComponent 8 /Width 16 /Height 8 /ColorSpace /DeviceRGB /Filter /DCTDecode`;
+  const inner = header => Buffer.concat([Buffer.from(`${header}1 0 obj\n<< ${dict} /Length ${other.length} >>\nstream\n`, "latin1"), other, Buffer.from("\nendstream\nendobj\n", "latin1")]);
+  for (const header of ["%PDF-1.4\n", "\n"]) {
+    const objects = { image: { dict, data: jpeg }, attached: { dict: "/Type /EmbeddedFile", data: inner(header) } };
+    const { images } = await onePage("q 64 0 0 32 10 100 cm /A Do Q", { objects, resources: "/XObject << /A @image >>" });
+    assert.notDeepEqual(Buffer.from([...images.values()][0].bytes), other);
+  }
+});
+
+test("unpacking stops at a limit", () => {
+  const packed = deflateSync(Buffer.alloc(5_000_000));
+  assert.equal(inflate(packed, 6_000_000).length, 5_000_000);
+  assert.throws(() => inflate(packed, 1_000_000), /too large/);
 });

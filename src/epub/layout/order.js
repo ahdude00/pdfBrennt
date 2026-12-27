@@ -126,11 +126,12 @@ function findStrip(parts, size) {
     if (edge < region[0] + size * 2.5) continue;
     const strip = [edge - minimum, edge - size * 0.25];
     const crossing = parts.filter(part => part.box[0] < strip[0] + 0.1 && part.box[2] > strip[0] + 0.1 || part.box[0] >= strip[0] + 0.1 && part.box[0] < strip[1]);
+    const crossed = new Set(crossing);
     const walls = [...crossing.map(part => [part.box[1], part.box[3]]), [region[3] + 1, region[3] + 2]].sort((a, b) => a[0] - b[0]);
     let from = region[1] - 1;
     for (const [start, end] of walls) {
       if (start - from > size * 2.5) {
-        const zone = parts.filter(part => !crossing.includes(part) && (part.box[1] + part.box[3]) / 2 > from && (part.box[1] + part.box[3]) / 2 < start);
+        const zone = parts.filter(part => !crossed.has(part) && (part.box[1] + part.box[3]) / 2 > from && (part.box[1] + part.box[3]) / 2 < start);
         const left = zone.filter(part => part.box[2] <= strip[0] + 0.1);
         const right = zone.filter(part => part.box[0] >= strip[1]);
         const blocks = left.length && right.length ? findBlocks(zone, strip, size) : null;

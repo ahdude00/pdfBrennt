@@ -1,3 +1,4 @@
+import { loadPart, notLoaded } from "./epub/load.js";
 import { editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf } from "./pdf-engine.js";
 
 // The Office engine is large, so it loads with the first Office document.
@@ -20,7 +21,7 @@ function endBook(job, error) {
 // Browsers whose workers cannot start a worker make the book right here. Stopping then takes
 // effect after the running step.
 const nestedWorkers = typeof Worker === "function";
-const bookEngine = () => import("./epub/engine.js");
+const bookEngine = () => loadPart(import("./epub/engine.js"));
 
 async function epub(step, job, data) {
   if (step === "cancel") {
@@ -36,7 +37,8 @@ async function epub(step, job, data) {
     return await new Promise((resolve, reject) => {
       book.reject = reject;
       book.worker.onmessage = ({ data: { result, error } }) => error ? reject(new Error(error)) : resolve(result);
-      book.worker.onerror = ({ message }) => reject(new Error(message || "The worker of the book failed."));
+      // An error without a message means that the file of the worker did not load.
+      book.worker.onerror = ({ message }) => reject(new Error(message || notLoaded));
       book.worker.postMessage({ step, data });
     });
   } finally {

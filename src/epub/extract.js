@@ -4,7 +4,7 @@
 // It follows the painting instructions of pdf.js (the "operator list") the way pdf.js itself
 // draws them on a canvas. Each item also carries `svg`, a piece of SVG in page coordinates that
 // shows it on its own.
-import { BookFont, drawnFont } from "./fonts.js";
+import { BookFont, drawnFont, readableText } from "./fonts.js";
 import { encodePng, PdfBytes } from "./png.js";
 
 // The document has to be opened with these options: fonts keep their files, fonts that are not
@@ -24,6 +24,16 @@ const spaceGap = 0.13;
 // A wider gap starts a new text: a column of a table or the page number of a contents line.
 const partGap = 1.5;
 const thinnestLine = 0.35;
+// Characters of SVG and bytes of pictures in one book.
+const largestModel = 400_000_000;
+
+export class SizeError extends Error {
+  constructor() {
+    super("Bu PDF’nin çizimleri ve resimleri cihazın belleği için çok büyük. PDF’yi bölüp parçaları ayrı ayrı dönüştürün.");
+    // The page recognises a lack of memory by this name.
+    this.name = "Out of memory";
+  }
+}
 
 // --- Geometry ---
 
@@ -167,7 +177,8 @@ function outlineOf({ fnArray, argsArray }, names, fontMatrix) {
 // --- Walking through the instructions of a page ---
 
 class Extractor {
-  constructor(pdf, OPS, { progress, signal }) {
+  constructor(pdf, OPS, { progress, signal, limit }) {
+    this.limit = limit;
     this.pdf = pdf;
     this.OPS = OPS;
     this.progress = progress;
@@ -180,6 +191,7 @@ class Extractor {
     this.warnings = new Map();
     this.ids = 0;
     this.groups = 0;
+    this.size = 0;
     this.last = performance.now();
   }
 
@@ -201,13 +213,11 @@ class Extractor {
     return `c${this.ids}`;
   }
 
-  // The same piece of SVG used once more needs ids of its own.
-  renew(svg) {
-    const ids = new Map();
-    return svg.replace(/(\bid="|url\(#)(c\d+)/g, (_, before, id) => {
-      if (!ids.has(id)) ids.set(id, this.id());
-      return before + ids.get(id);
-    });
+  // Counts what the model holds, so that a PDF that grows without end stops with a message
+  // instead of taking the browser down.
+  spend(amount) {
+    this.size += amount;
+    if (this.size > (this.limit ?? largestModel)) throw new SizeError();
   }
 
   async addImage(key, make) {
@@ -220,7 +230,10 @@ class Extractor {
       const same = `${image.type} ${image.width} ${image.height} ${image.bytes.length} ${hash}`;
       name = this.imageHashes.get(same) ?? `img${this.images.size + 1}.${image.type === "image/jpeg" ? "jpg" : "png"}`;
       this.imageHashes.set(same, name);
-      if (!this.images.has(name)) this.images.set(name, image);
+      if (!this.images.has(name)) {
+        this.spend(image.bytes.length);
+        this.images.set(name, image);
+      }
     }
     this.imageNames.set(key, name);
     return name;
@@ -288,6 +301,14 @@ class PageWalker {
     this.height = round(viewport.height, 3);
     this.transform = viewport.transform;
     this.items = [];
+    // Clips, masks, gradients and patterns, each written once: id → SVG. Items refer to them.
+    this.defs = new Map();
+    this.known = new Map(); // content → id
+    this.outlines = new WeakMap(); // clip → id
+    this.masks = new WeakMap(); // mask → area → id
+    this.tiles = new WeakMap(); // instructions → look → SVG
+    this.defImages = new Map(); // id → names of pictures
+    this.shownFields = new Set();
     this.prefix = `p${page.ref ? `${page.ref.num}R${page.ref.gen || ""}` : ""}`;
     this.marks = []; // Open marked content: { visible, mark }.
     this.unreadable = new Map();
@@ -333,6 +354,7 @@ class PageWalker {
     const groups = [];
     const depth = this.marks.length;
     let clip = null;
+    let annotation = null;
     let nextMask = null;
     let textClip = null;
     const { names } = this.book;
@@ -352,7 +374,7 @@ class PageWalker {
       if (index % 50 === 49) await this.book.pause();
       const args = argsArray[index] ?? [];
       const name = names[fnArray[index]];
-      if (line && /^(constructPath|shadingFill|paint|begin(Group|Annotation)|endGroup)/.test(name)) await flush();
+      if (line && /^(constructPath|shadingFill|paint|(begin|end)(Group|Annotation))/.test(name)) await flush();
       switch (name) {
         case "save": save(); break;
         case "restore": restore(); break;
@@ -480,7 +502,8 @@ class PageWalker {
         }
 
         case "beginAnnotation": {
-          const [, box, transform, matrix] = args;
+          const [id, box, transform, matrix] = args;
+          annotation = { id, before: open.length };
           saved.length = 0;
           s = this.start(state.m);
           open = sink;
@@ -489,7 +512,9 @@ class PageWalker {
           s.base = s.m;
           break;
         }
-        case "endAnnotation": break;
+        case "endAnnotation":
+          if (annotation && open.slice(annotation.before).some(({ type }) => type !== "path")) this.shownFields.add(annotation.id);
+          break;
 
         case "paintImageXObject": await this.drawImage(s, open, args[0], [s.m]); break;
         case "paintInlineImageXObject": await this.drawImage(s, open, args[0], [s.m]); break;
@@ -554,6 +579,30 @@ class PageWalker {
     return { visible: this.marks.every(({ visible }) => visible), mark: this.marks.findLast(({ mark }) => mark)?.mark ?? null };
   }
 
+  // Puts an element that others refer to beside the items. `start` is its opening tag up to the
+  // attributes.
+  define(start, rest) {
+    const content = `${start} ${rest}`;
+    let id = this.known.get(content);
+    if (!id) {
+      id = this.book.id();
+      this.known.set(content, id);
+      this.defs.set(id, `${start} id="${id}" ${rest}`);
+      this.book.spend(content.length);
+    }
+    return id;
+  }
+
+  outline(shape) {
+    let id = this.outlines.get(shape);
+    if (!id) {
+      const inner = shape.d ? `<path d="${shape.d}"${shape.rule === "evenodd" ? ' clip-rule="evenodd"' : ""}/>` : shape.inner;
+      id = this.define("<clipPath", `clipPathUnits="userSpaceOnUse">${inner}</clipPath>`);
+      this.outlines.set(shape, id);
+    }
+    return id;
+  }
+
   // What is painted from here on is blended with the page as one.
   openGroup(s) {
     if (s.fillAlpha < 1 || s.mask || s.blend !== "source-over") {
@@ -576,11 +625,7 @@ class PageWalker {
       after += "</g>";
     };
     const mix = (blend, alpha, mask, area) => {
-      let id = null;
-      if (mask) {
-        id = this.book.id();
-        before += this.maskSvg(id, mask, area);
-      }
+      const id = mask ? this.maskId(mask, area) : null;
       const attributes = [
         ...(blend !== "source-over" ? [`style="mix-blend-mode:${blend}"`] : []),
         ...(alpha < 1 ? [`opacity="${round(alpha, 3)}"`] : []), ...(id ? [`mask="url(#${id})"`] : []),
@@ -593,37 +638,62 @@ class PageWalker {
       group ??= { id, head: before.length, foot: after.length };
     }
     mix(s.blend, 1, s.mask, visible);
-    if (!contains(s.rect, box)) {
-      const id = this.book.id();
-      before += `<clipPath id="${id}"><path d="${boxPath(s.rect)}"/></clipPath>`;
+    // A clip that lies inside the rectangle already cuts at least as much.
+    if (!contains(s.rect, box) && !s.shapes.some(shape => contains(s.rect, shape.box))) {
+      const id = this.define("<clipPath", `clipPathUnits="userSpaceOnUse"><path d="${boxPath(s.rect)}"/></clipPath>`);
       wrap(`clip-path="url(#${id})"`);
     }
-    for (const shape of s.shapes) {
-      const id = this.book.id();
-      const outline = shape.d ? `<path d="${shape.d}"${shape.rule === "evenodd" ? ' clip-rule="evenodd"' : ""}/>` : shape.inner;
-      before += `<clipPath id="${id}">${outline}</clipPath>`;
-      wrap(`clip-path="url(#${id})"`);
-    }
+    for (const shape of s.shapes) wrap(`clip-path="url(#${this.outline(shape)})"`);
     // `group` says how much of `svg` belongs to the group: pieces that follow each other in one
     // group can share it, which matters where they overlap.
-    sink.push({ ...item, box: visible.map(value => round(value)), mark: tag.mark, svg: before + inner + after, ...(group ? { group } : {}) });
+    const svg = before + inner + after;
+    this.book.spend(svg.length);
+    const images = this.imagesIn(svg);
+    sink.push({ ...item, box: visible.map(value => round(value)), mark: tag.mark, svg, ...(group ? { group } : {}), ...(images.length ? { images } : {}) });
   }
 
-  maskSvg(id, { inner, subtype, backdrop, transferMap }, box) {
-    const [x, y, right, bottom] = grow(box, 1).map(value => round(value));
+  // Pictures inside the patterns and masks a piece refers to.
+  imagesIn(svg) {
+    const found = new Set();
+    const seen = new Set();
+    const visit = text => {
+      for (const [, id] of text.matchAll(/url\(#(\w+)\)/g)) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        let entry = this.defImages.get(id);
+        if (!entry) {
+          const definition = this.defs.get(id) ?? "";
+          entry = [...definition.matchAll(/href="images\/([^"]+)"/g)].map(([, name]) => name).concat(this.imagesIn(definition));
+          this.defImages.set(id, entry);
+        }
+        entry.forEach(name => found.add(name));
+      }
+    };
+    visit(svg);
+    return [...found];
+  }
+
+  maskId(mask, box) {
+    // One area for all pieces on the page. Only the tiles of a pattern lie elsewhere.
+    const page = [0, 0, this.width, this.height];
+    const [x, y, right, bottom] = grow(contains(page, box) ? page : box, 1).map(value => round(value));
     const area = `x="${x}" y="${y}" width="${round(right - x)}" height="${round(bottom - y)}"`;
-    let content = this.book.renew(inner);
-    let filter = "";
+    if (!this.masks.has(mask)) this.masks.set(mask, new Map());
+    const known = this.masks.get(mask);
+    if (known.has(area)) return known.get(area);
+    const { inner, subtype, backdrop, transferMap } = mask;
+    let content = inner;
     if (subtype === "Alpha" || transferMap) {
       const table = transferMap ? Array.from({ length: 18 }, (_, index) => round(transferMap[index * 15] / 255, 3)).join(" ") : "";
       const channels = subtype === "Alpha" ? "A" : "RGB";
-      const filterId = this.book.id();
-      filter = `<filter id="${filterId}" filterUnits="userSpaceOnUse" ${area} color-interpolation-filters="sRGB">${
+      const filter = this.define("<filter", `filterUnits="userSpaceOnUse" ${area} color-interpolation-filters="sRGB">${
         table ? `<feComponentTransfer>${[...channels].map(channel => `<feFunc${channel} type="table" tableValues="${table}"/>`).join("")}</feComponentTransfer>` : ""
-      }${subtype === "Alpha" ? '<feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/>' : ""}</filter>`;
-      content = `<g filter="url(#${filterId})">${subtype === "Alpha" ? "" : `<rect ${area} fill="${backdrop ?? "#000000"}"/>`}${content}</g>`;
+      }${subtype === "Alpha" ? '<feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/>' : ""}</filter>`);
+      content = `<g filter="url(#${filter})">${subtype === "Alpha" ? "" : `<rect ${area} fill="${backdrop ?? "#000000"}"/>`}${content}</g>`;
     } else if (backdrop && backdrop !== "#000000") content = `<rect ${area} fill="${backdrop}"/>${content}`;
-    return `${filter}<mask id="${id}" maskUnits="userSpaceOnUse" ${area}>${content}</mask>`;
+    const id = this.define("<mask", `maskUnits="userSpaceOnUse" ${area}>${content}</mask>`);
+    known.set(area, id);
+    return id;
   }
 
   // --- Colours and patterns ---
@@ -659,23 +729,22 @@ class PageWalker {
 
   // A paint for an element whose own coordinates reach the page through `local`.
   async paint(s, paint, local = identity) {
-    if (!paint) return { value: "none", defs: "" };
-    if (typeof paint === "string") return { value: paint, defs: "" };
-    const id = this.book.id();
+    if (!paint) return "none";
+    if (typeof paint === "string") return paint;
     const matrix = multiply(invert(local), multiply(s.base, paint.matrix));
-    if (paint.kind === "gradient") return { value: `url(#${id})`, defs: this.gradientSvg(id, paint, matrix) };
+    if (paint.kind === "gradient") return `url(#${this.gradientId(paint, matrix)})`;
     if (paint.kind === "tiles") {
       // Drawn at its size on the page, so that rounding does no harm.
-      const scale = scaleOf(multiply(s.base, paint.matrix)) || 1;
-      const inner = await this.tile(paint, [scale, 0, 0, scale, 0, 0]);
+      const scale = round(scaleOf(multiply(s.base, paint.matrix)), 4) || 1;
+      const look = `${scale} ${paint.colored ? "" : paint.color}`;
+      if (!this.tiles.has(paint.list)) this.tiles.set(paint.list, new Map());
+      const known = this.tiles.get(paint.list);
+      if (!known.has(look)) known.set(look, await this.tile(paint, [scale, 0, 0, scale, 0, 0]));
       const [x0, y0, x1, y1] = paint.box;
       if (x1 - x0 > paint.stepX * 1.02 || y1 - y0 > paint.stepY * 1.02) this.warn("pattern", "overlapping tiles");
-      return {
-        value: `url(#${id})`,
-        defs: `<pattern id="${id}" patternUnits="userSpaceOnUse" x="${round(x0 * scale, 3)}" y="${round(y0 * scale, 3)}" width="${round(paint.stepX * scale, 3)}" height="${round(paint.stepY * scale, 3)}" patternTransform="${matrixText(multiply(matrix, [1 / scale, 0, 0, 1 / scale, 0, 0]))}">${inner}</pattern>`,
-      };
+      return `url(#${this.define("<pattern", `patternUnits="userSpaceOnUse" x="${round(x0 * scale, 3)}" y="${round(y0 * scale, 3)}" width="${round(paint.stepX * scale, 3)}" height="${round(paint.stepY * scale, 3)}" patternTransform="${matrixText(multiply(matrix, [1 / scale, 0, 0, 1 / scale, 0, 0]))}">${known.get(look)}</pattern>`)})`;
     }
-    return { value: this.plainColor(paint), defs: "" };
+    return this.plainColor(paint);
   }
 
   async tile(paint, m) {
@@ -690,7 +759,7 @@ class PageWalker {
     return sink.map(item => item.svg).join("");
   }
 
-  gradientSvg(id, { type, stops, from, to, fromRadius, toRadius }, matrix) {
+  gradientId({ type, stops, from, to, fromRadius, toRadius }, matrix) {
     let list = stops;
     let [a, b, ra, rb] = [from, to, fromRadius, toRadius];
     if (type === "radial" && ra > rb) {
@@ -702,9 +771,9 @@ class PageWalker {
       const near = (list[index + 1] ?? list[index - 1])?.[1];
       return `<stop offset="${round(offset, 4)}" stop-color="${near === "transparent" ? "#000000" : near}" stop-opacity="0"/>`;
     }).join("");
-    const common = `id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${matrixText(matrix)}"`;
-    if (type === "axial") return `<linearGradient ${common} x1="${round(a[0], 3)}" y1="${round(a[1], 3)}" x2="${round(b[0], 3)}" y2="${round(b[1], 3)}">${content}</linearGradient>`;
-    return `<radialGradient ${common} cx="${round(b[0], 3)}" cy="${round(b[1], 3)}" r="${round(rb, 3)}" fx="${round(a[0], 3)}" fy="${round(a[1], 3)}"${ra ? ` fr="${round(ra, 3)}"` : ""}>${content}</radialGradient>`;
+    const common = `gradientUnits="userSpaceOnUse" gradientTransform="${matrixText(matrix)}"`;
+    if (type === "axial") return this.define("<linearGradient", `${common} x1="${round(a[0], 3)}" y1="${round(a[1], 3)}" x2="${round(b[0], 3)}" y2="${round(b[1], 3)}">${content}</linearGradient>`);
+    return this.define("<radialGradient", `${common} cx="${round(b[0], 3)}" cy="${round(b[1], 3)}" r="${round(rb, 3)}" fx="${round(a[0], 3)}" fy="${round(a[1], 3)}"${ra ? ` fr="${round(ra, 3)}"` : ""}>${content}</radialGradient>`);
   }
 
   async drawShading(s, sink, id) {
@@ -713,10 +782,10 @@ class PageWalker {
     if (paint.kind === "mesh") return void await this.drawMesh(s, sink, paint, s.m);
     const area = paint.box ? intersect(s.rect, boxOf(paint.box, s.m)) : s.rect;
     if (isEmpty(area)) return;
-    const { value, defs } = await this.paint({ ...s, base: s.m }, paint);
+    const value = await this.paint({ ...s, base: s.m }, paint);
     const alpha = s.fillAlpha;
     this.emit(s, sink, { type: "path", fill: this.plainColor(paint), stroke: null, width: 0 }, area,
-      `${defs}<path d="${boxPath(area)}" fill="${value}"${alpha < 1 ? ` fill-opacity="${round(alpha, 3)}"` : ""}/>`);
+      `<path d="${boxPath(area)}" fill="${value}"${alpha < 1 ? ` fill-opacity="${round(alpha, 3)}"` : ""}/>`);
   }
 
   // SVG has no colour meshes. Their smooth colours become a small picture.
@@ -796,12 +865,12 @@ class PageWalker {
     const stroke = await this.paint(s, strokes ? s.stroke : null, local);
     const lineWidth = s.lineWidth * scale;
     const drawn = Math.max(lineWidth, thinnestLine);
-    let attributes = ` fill="${fill.value}"`;
+    let attributes = ` fill="${fill}"`;
     if (fills && s.fillAlpha < 1) attributes += ` fill-opacity="${round(s.fillAlpha, 3)}"`;
     if (fills && /^eo|EO/.test(kind)) attributes += ' fill-rule="evenodd"';
     if (strokes) {
       const unit = even ? scale : 1;
-      attributes += ` stroke="${stroke.value}" stroke-width="${round(even ? drawn : drawn / scale, 3)}"`;
+      attributes += ` stroke="${stroke}" stroke-width="${round(even ? drawn : drawn / scale, 3)}"`;
       if (s.cap) attributes += ` stroke-linecap="${s.cap === 1 ? "round" : "square"}"`;
       if (s.join) attributes += ` stroke-linejoin="${s.join === 1 ? "round" : "bevel"}"`;
       else if (s.miter !== 4) attributes += ` stroke-miterlimit="${round(Math.max(1, s.miter))}"`;
@@ -814,7 +883,7 @@ class PageWalker {
     const box = strokes ? grow(path.box, drawn / 2) : path.box;
     this.emit(s, sink, {
       type: "path", fill: fills ? this.plainColor(s.fill) : null, stroke: strokes ? this.plainColor(s.stroke) : null, width: strokes ? round(lineWidth, 3) : 0,
-    }, box, `${fill.defs}${stroke.defs}<path d="${d}"${even ? "" : ` transform="${matrixText(local)}"`}${attributes}/>`);
+    }, box, `<path d="${d}"${even ? "" : ` transform="${matrixText(local)}"`}${attributes}/>`);
   }
 
   // A pattern that shows only a few tiles is drawn directly: programs also use patterns to place
@@ -1026,22 +1095,19 @@ class PageWalker {
     } else {
       if (!invisible) font.drawn = true;
       let attributes = "";
-      let defs = "";
       const local = textPlace(matrix).local;
       if (invisible) attributes = ' fill-opacity="0"';
       else {
-        const fill = strokeOnly ? { value: "none", defs: "" } : await this.paint(s, s.fill?.kind === "mesh" ? this.plainColor(s.fill) : s.fill, local);
-        defs = fill.defs;
-        if (fill.value !== "#000000") attributes += ` fill="${fill.value}"`;
+        const fill = strokeOnly ? "none" : await this.paint(s, s.fill?.kind === "mesh" ? this.plainColor(s.fill) : s.fill, local);
+        if (fill !== "#000000") attributes += ` fill="${fill}"`;
         if (s.fillAlpha < 1 && !strokeOnly) attributes += ` fill-opacity="${round(s.fillAlpha, 3)}"`;
         if ((s.mode & 3) === 1 || (s.mode & 3) === 2) {
           const stroke = await this.paint(s, s.stroke, local);
-          defs += stroke.defs;
-          attributes += ` stroke="${stroke.value}" stroke-width="${round(Math.max(s.lineWidth * scaleOf(s.m), 0.1), 3)}"`;
+          attributes += ` stroke="${stroke}" stroke-width="${round(Math.max(s.lineWidth * scaleOf(s.m), 0.1), 3)}"`;
           if (s.strokeAlpha < 1) attributes += ` stroke-opacity="${round(s.strokeAlpha, 3)}"`;
         }
       }
-      inner = defs + this.textSvg({ font, size, matrix, vertical, letters }, attributes);
+      inner = this.textSvg({ font, size, matrix, vertical, letters }, attributes);
     }
     const angle = round(Math.atan2(matrix[1], matrix[0]) * 180 / Math.PI + (vertical ? 90 : 0), 1);
     const slant = Math.abs(matrix[0] * matrix[2] + matrix[1] * matrix[3]) / (Math.hypot(matrix[0], matrix[1]) * down || 1);
@@ -1058,6 +1124,40 @@ class PageWalker {
     if (s.mode < 4) return null;
     font.drawn = true;
     return { inner: this.textSvg({ font, size, matrix, vertical, letters }, ""), box: grow(box, shown * 0.3) };
+  }
+
+  // The value of a form field. Many programs only store it and leave the drawing to the viewer.
+  drawField({ subtype, id, rect, hidden, fieldType, fieldValue, password, checkBox, radioButton, options, multiLine, textAlignment, defaultAppearanceData: look }) {
+    if (subtype !== "Widget" || hidden || !rect || this.shownFields.has(id)) return;
+    const values = [fieldValue].flat().filter(value => typeof value === "string" && value.trim());
+    if (!values.length || (fieldType === "Btn" && (values[0] === "Off" || !(checkBox || radioButton)))) return;
+    const box = boxOf(rect, this.transform);
+    const [width, height] = [box[2] - box[0], box[3] - box[1]];
+    const state = this.start(identity);
+    // A radio button without a drawing does not say which of its buttons is the chosen one.
+    if (password || radioButton || !/^(Tx|Ch|Btn)$/.test(fieldType) || width < 2 || height < 2 || isEmpty(intersect(box, state.rect))) {
+      return this.warn("form", password ? "password" : radioButton ? "radio button" : "field");
+    }
+    const shown = checkBox ? ["✓"] : fieldType === "Ch"
+      ? values.map(value => options?.find(({ exportValue }) => exportValue === value)?.displayValue ?? value) : values[0].split(/\r\n?|\n/);
+    const { fonts } = this.book;
+    if (!fonts.has("form")) fonts.set("form", Object.assign(new BookFont(`t${fonts.size + 1}`, { name: "Helvetica", missingFile: true }), { em: 1, shapes: null }));
+    const font = fonts.get("form");
+    const lines = shown.map(line => readableText([...line].filter(letter => letter >= " ").join(""))?.trim()).filter(Boolean);
+    let size = checkBox ? Math.min(width, height) * 0.9 : look?.fontSize || Math.min(12, height * 0.7 / (multiLine ? 1 : Math.max(1, lines.length)));
+    const wide = text => [...text].reduce((sum, letter) => sum + letterWidth(letter), 0);
+    if (!checkBox && !multiLine) size = Math.min(size, Math.max(4, (width - 4) / Math.max(...lines.map(wide), 0.1)));
+    const rows = multiLine ? lines.flatMap(line => wrapLine(line, (width - 4) / size, wide)) : lines;
+    const color = look?.fontColor?.length === 3 ? `#${[...look.fontColor].map(value => value.toString(16).padStart(2, "0")).join("")}` : "#000000";
+    let base = multiLine || rows.length > 1 ? box[1] + 2 + size * 0.8 : (box[1] + box[3]) / 2 + size * 0.35;
+    for (const text of rows) {
+      const length = wide(text) * size;
+      const x = checkBox || textAlignment === 1 ? (box[0] + box[2] - length) / 2 : textAlignment === 2 ? box[2] - 2 - length : box[0] + 2;
+      this.emit(state, this.items, {
+        type: "text", text, box: null, base: round(base), size: round(size), angle: 0, font: font.id, bold: false, italic: false, mono: false, color, invisible: false, start: [round(x), round(base)],
+      }, [x, base - size * 0.75, x + length, base + size * 0.22], `<text x="${round(x)}" y="${round(base)}" class="f-${font.id}" font-size="${round(size, 3)}"${color === "#000000" ? "" : ` fill="${color}"`}>${escapeText(text)}</text>`);
+      base += size * 1.15;
+    }
   }
 
   textSvg({ font, size, matrix, vertical, letters }, attributes) {
@@ -1118,6 +1218,23 @@ function joinLines(line, next) {
   if (Math.abs(y) > 0.01 * line.size || gap > partGap || gap < -0.3) return false;
   for (const letter of next.letters) line.letters.push({ ...letter, x: letter.x + x });
   return true;
+}
+
+// About the widths of Helvetica, for text the PDF itself does not place.
+function letterWidth(letter) {
+  if (/[iıljtfrI.,:;!'()\s|]/.test(letter)) return 0.28;
+  if (/[mwMW@%]/.test(letter)) return 0.85;
+  return /\p{Lu}/u.test(letter) ? 0.69 : 0.55;
+}
+
+function wrapLine(line, width, measure) {
+  const rows = [""];
+  for (const word of line.split(/\s+/)) {
+    const longer = rows.at(-1) ? `${rows.at(-1)} ${word}` : word;
+    if (rows.at(-1) && measure(longer) > width) rows.push(word);
+    else rows[rows.length - 1] = longer;
+  }
+  return rows;
 }
 
 // Level text gets its place on the page; anything else needs a matrix.
@@ -1252,8 +1369,8 @@ function hasContent(node) {
 const cleanUrl = url => (/^(https?:|mailto:)/i.test(url ?? "") ? url : null);
 
 // `pdf` is a document of pdf.js opened with `extractOptions`, `OPS` its table of instructions.
-export async function extractPdf(pdf, { OPS, progress = () => {}, signal = null } = {}) {
-  const book = new Extractor(pdf, OPS, { progress, signal });
+export async function extractPdf(pdf, { OPS, progress = () => {}, signal = null, limit } = {}) {
+  const book = new Extractor(pdf, OPS, { progress, signal, limit });
   const pages = [];
   const transforms = [];
   const links = [];
@@ -1270,7 +1387,7 @@ export async function extractPdf(pdf, { OPS, progress = () => {}, signal = null 
       failure = error;
       book.warn("page", number, String(error?.message || error?.name || error));
       transforms.push(null);
-      pages.push({ number, width: pages.at(-1)?.width ?? 595, height: pages.at(-1)?.height ?? 842, items: [], links: [], structure: null });
+      pages.push({ number, width: pages.at(-1)?.width ?? 595, height: pages.at(-1)?.height ?? 842, items: [], defs: new Map(), links: [], structure: null });
       progress(number, pdf.numPages);
       continue;
     }
@@ -1281,18 +1398,19 @@ export async function extractPdf(pdf, { OPS, progress = () => {}, signal = null 
     try {
       items = await walker.run();
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || error instanceof SizeError) throw error;
       items = walker.items;
       book.warn("page", number, String(error?.message ?? error));
     }
     const [annotations, tree] = await Promise.all([
       page.getAnnotations().catch(() => []), page.getStructTree().catch(() => null),
     ]);
+    for (const annotation of annotations) walker.drawField(annotation);
     const known = new Set(items.map(item => item.mark));
     // Content inside a form carries the number of the form instead of the page.
     const structure = readStructure(tree, id => (known.has(id) ? id : `${walker.prefix}${/_mc\d+$/.exec(id)?.[0] ?? ""}`));
     const result = {
-      number, width: walker.width, height: walker.height, items, links: [],
+      number, width: walker.width, height: walker.height, items, defs: walker.defs, links: [],
       structure: structure && hasContent(structure) ? structure : null,
     };
     for (const annotation of annotations) {

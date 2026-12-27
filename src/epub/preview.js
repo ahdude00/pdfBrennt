@@ -1,8 +1,8 @@
 // The start of the book as one HTML file for a sandboxed iframe. It holds everything it shows,
 // loads nothing, runs nothing and has no working links.
-import { collectFonts, renderBook, runLists } from "./flow.js";
+import { collectFonts, definitionFinder, renderBook, runLists } from "./flow.js";
 import { isLanguage } from "./package.js";
-import { cleanSvg, escapeXml } from "./xml.js";
+import { cleanDrawing, definitionsFor, escapeXml } from "./xml.js";
 
 const policy = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 const largest = 6_000_000; // characters, so that the page stays quick on a phone
@@ -43,9 +43,11 @@ export function previewFlow(model, book, { limit = 120, size = largest } = {}) {
   let room = size * 0.9;
   const cost = names => names.reduce((sum, name) => sum + (seen.has(name) || !model.images.has(name) ? 0 : dataSize(model.images.get(name).bytes)), 0);
   const fontCost = ids => ids.reduce((sum, id) => sum + (seen.has(`font ${id}`) ? 0 : dataSize(model.fonts.get(id)?.data ?? [])), 0);
+  const drawingSize = svg => svg.length + definitionsFor(svg, findDefinition).length;
   const blocks = [];
   const notes = new Map(book.blocks.filter(({ type }) => type === "note").map(block => [block.id, block]));
   const wanted = new Set();
+  const findDefinition = definitionFinder(model);
   let more = false;
   for (const block of book.blocks) {
     if (block.type === "note") continue;
@@ -58,7 +60,7 @@ export function previewFlow(model, book, { limit = 120, size = largest } = {}) {
       break;
     }
     room -= text;
-    const picture = cost(names) + fontCost(ids) + (block.type === "drawing" ? block.svg.reduce((sum, fragment) => sum + fragment.length, 0) * 1.2 : 0);
+    const picture = cost(names) + fontCost(ids) + (block.type === "drawing" ? drawingSize(block.svg.join("")) * 1.2 : 0);
     if (picture > room) omit.set(block, "Resim önizlemeye sığmadı, kitapta yer alıyor");
     else {
       room -= picture;
@@ -86,23 +88,38 @@ export function previewFixed(model, { limit = 6, size = largest } = {}) {
   const files = new Map();
   let nextId = 0;
   let room = size * 0.9;
+  let missing = false;
   const image = name => {
     const found = model.images.get(name);
     if (!found) return null;
     const path = `images/image-${[...model.images.keys()].indexOf(name) + 1}`;
     if (!files.has(path)) {
-      if (dataSize(found.bytes) > room) return null;
+      if (dataSize(found.bytes) > room) {
+        missing = true;
+        return null;
+      }
       room -= dataSize(found.bytes);
       files.set(path, found);
     }
     return path;
   };
   const pages = [];
-  for (const { width, height, items } of model.pages.slice(0, limit)) {
-    if (pages.length && items.reduce((sum, { svg }) => sum + svg.length, 0) > room) break;
-    const body = items.map(({ svg }) => cleanSvg(svg, { newId: () => `s${nextId += 1}`, image, font: fonts.classOf })).join("\n");
+  const seen = new Set();
+  for (const { width, height, items, defs } of model.pages.slice(0, limit)) {
+    const content = items.map(({ svg }) => svg).join("\n");
+    const find = id => defs?.get(id);
+    const source = definitionsFor(content, find) + content;
+    const names = [...new Set([...source.matchAll(/<image href="images\/([^"]+)"/g)].map(([, name]) => name))].filter(name => !seen.has(name) && model.images.has(name));
+    const pictures = names.reduce((sum, name) => sum + dataSize(model.images.get(name).bytes), 0);
+    // A page without its pictures would look empty, so the preview ends before it. Only the
+    // first page is shown in any case, with a sentence about what is not there.
+    if (pages.length && source.length + pictures > room) break;
+    names.forEach(name => seen.add(name));
+    const body = source.length > room ? "" : cleanDrawing(items.map(({ svg }) => svg), find, { newId: () => `s${nextId += 1}`, image, font: fonts.classOf });
+    if (!body && source) missing = true;
     room -= body.length;
     pages.push(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${Number(width)} ${Number(height)}">\n${body}\n</svg>`);
+    if (missing) break;
   }
   const more = model.pages.length > pages.length;
   return document({
@@ -111,6 +128,6 @@ export function previewFixed(model, { limit = 6, size = largest } = {}) {
 svg{display:block;width:100%;max-width:60em;height:auto;margin:0 auto 12px;background:#fff;box-shadow:0 1px 4px #0003}
 svg text{white-space:pre;font-kerning:none;font-variant-ligatures:none}
 p{font:14px/1.5 system-ui,sans-serif;text-align:center;color:#33413c}\n`,
-    body: `${withData(pages.join("\n"), files)}${more ? '\n<p lang="tr">Önizleme burada bitiyor. Kitabın devamı dosyada.</p>' : ""}`,
+    body: `${withData(pages.join("\n"), files)}${missing ? '\n<p lang="tr">Bu sayfanın resimleri önizlemeye sığmadı, kitapta yer alıyor.</p>' : ""}${more ? '\n<p lang="tr">Önizleme burada bitiyor. Kitabın devamı dosyada.</p>' : ""}`,
   });
 }

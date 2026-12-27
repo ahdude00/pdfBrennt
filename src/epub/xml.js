@@ -16,10 +16,27 @@ export function safeUrl(value) {
   if (url.protocol === "mailto:" ? !/^[^@\s]+@[^@\s]+$/u.test(url.pathname) : !url.hostname) return null;
   // Browsers accept a few characters that EPUBCheck reports, brackets outside the host among them.
   const start = url.href.length - (url.pathname + url.search + url.hash).length;
-  return url.href.slice(0, start) + url.href.slice(start)
+  const rest = url.href.slice(start)
     .replace(/%(?![\da-f]{2})/giu, "%25")
-    .replace(/[^\w\-.~:/?#@!$&'()*+,;=%]/gu, encodeURIComponent)
-    .replace(/(?<=#.*)#/gu, "%23");
+    .replace(/[^\w\-.~:/?#@!$&'()*+,;=%]/gu, encodeURIComponent);
+  const hash = rest.indexOf("#") + 1;
+  return url.href.slice(0, start) + (hash ? rest.slice(0, hash) + rest.slice(hash).replaceAll("#", "%23") : rest);
+}
+
+// Clips, masks, gradients and patterns stand beside the items of a page (`page.defs`), because
+// many items share them. Returns those that `svg` needs, each once; `find` looks up an id.
+export function definitionsFor(svg, find) {
+  const found = new Map();
+  const waiting = [svg];
+  while (waiting.length) {
+    for (const [, id] of waiting.pop().matchAll(/url\(#([\w-]+)\)/g)) {
+      const definition = found.has(id) ? null : find(id);
+      if (!definition) continue;
+      found.set(id, definition);
+      waiting.push(definition);
+    }
+  }
+  return found.size ? `<defs>${[...found.values()].join("")}</defs>` : "";
 }
 
 const drawingElements = new Set(("g path text tspan image rect circle ellipse line polyline polygon clipPath mask defs use pattern "
@@ -37,11 +54,15 @@ function cleanEscaped(value) {
 
 // Rebuilds an SVG fragment from known elements only, always well-formed. `newId` names every
 // id, so fragments never collide in a document; `image` turns the name of an image into its
-// address (or null), `font` turns a font class into the class to write.
-export function cleanSvg(source, { newId, image, font }) {
+// address (or null), `font` turns a font class into the class to write. `shared` holds the new
+// names of ids outside this fragment.
+export function cleanSvg(source, { newId, image, font, shared = new Map(), ids = new Map() }) {
   const written = new Set();
-  const ids = new Map([...source.matchAll(/\sid\s*=\s*["']([^"']*)["']/g)].map(([, id]) => [id, newId()]));
-  const link = value => value[0] === "#" && ids.has(value.slice(1)) ? `#${ids.get(value.slice(1))}` : null;
+  for (const [, id] of source.matchAll(/\sid\s*=\s*["']([^"']*)["']/g)) ids.set(id, newId());
+  const link = value => {
+    const id = value[0] === "#" ? ids.get(value.slice(1)) ?? shared.get(value.slice(1)) : null;
+    return id ? `#${id}` : null;
+  };
   const start = /<(\/?)([A-Za-z][\w:.-]*)/y;
   const attribute = /\s*([A-Za-z_][\w:.-]*)\s*=\s*(["'])/y;
   const open = [];
@@ -109,4 +130,12 @@ export function cleanSvg(source, { newId, image, font }) {
     if (!written.has(id)) output = output.replaceAll(`url(#${id})`, "none").replaceAll(` xlink:href="#${id}"`, "");
   }
   return output;
+}
+
+// The same for the fragments of one drawing or page, with the definitions they share before them.
+export function cleanDrawing(fragments, find, options) {
+  const shared = new Map();
+  const definitions = definitionsFor(fragments.join("\n"), find);
+  const start = definitions && `${cleanSvg(definitions, { ...options, ids: shared })}\n`;
+  return start + fragments.map(fragment => cleanSvg(fragment, { ...options, shared })).join("\n");
 }

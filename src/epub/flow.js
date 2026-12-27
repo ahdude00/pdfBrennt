@@ -1,7 +1,7 @@
 // Book (see layout/index.js) → flowing EPUB 3. The reader keeps control of font, size, margins
 // and night mode; the styles below only say what the parts of the text are.
 import { isLanguage, packageEpub, wordsFor } from "./package.js";
-import { cleanSvg, cleanText, escapeXml, safeUrl } from "./xml.js";
+import { cleanDrawing, cleanText, escapeXml, safeUrl } from "./xml.js";
 
 // Weak e-readers fail on very long documents. Sizes are in characters of markup, estimated.
 const softSize = 100_000; // from here on, the next heading starts a new document
@@ -269,6 +269,15 @@ function headRows(rows) {
   return rows.slice(0, count).some((row, index) => row.some(cell => index + (cell?.rowSpan ?? 1) > count)) ? 0 : count;
 }
 
+// Looks up a clip, mask, gradient or pattern of any page. Their ids are unique in the book.
+export function definitionFinder(model) {
+  let all = null;
+  return id => {
+    all ??= new Map(model.pages.flatMap(({ defs }) => [...(defs ?? [])]));
+    return all.get(id);
+  };
+}
+
 // Names the fonts a drawing asks for, so that only these end up in the file.
 export function collectFonts(fonts) {
   const classes = new Map();
@@ -307,6 +316,7 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
   const files = new Map();
   const imagePaths = new Map();
   const fonts = collectFonts(model.fonts);
+  const findDefinition = definitionFinder(model);
   let nextId = 0;
   let missingAlt = false;
   let pictures = 0;
@@ -501,7 +511,7 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     const [x, y] = block.box.map(value => value - 1);
     const width = Math.max(1, block.box[2] - x + 1);
     const height = Math.max(1, block.box[3] - y + 1);
-    const inner = block.svg.map(fragment => cleanSvg(fragment, { newId: () => `s${nextId += 1}`, image: imagePath, font: fonts.classOf })).join("\n");
+    const inner = cleanDrawing(block.svg, findDefinition, { newId: () => `s${nextId += 1}`, image: imagePath, font: fonts.classOf });
     // Lines are drawn for white paper and must stay visible at night. A drawing that has only
     // light colours came from a dark page.
     const lights = [...inner.matchAll(/\s(?:fill|stroke)="(#[\da-f]{6})"/giu)].map(([, color]) => luminance(color).value);

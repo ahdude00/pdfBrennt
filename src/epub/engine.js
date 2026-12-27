@@ -78,6 +78,7 @@ const reasons = {
   scan: "Sayfada seçilebilir metin yok, içeriği resim olarak kondu.",
   ocr: "Metin bir taramadan tanınmış. Harf hataları olabilir, sayfadaki resim ve imzalar kitaba geçmez.",
   photo: "Sayfa bir tarama. Görüntüsü korunur, tanınan yazı görünmez metin olarak eklenir.",
+  form: "Forma yazılmış bilgiler PDF’de çizilmemiş, kitapta eksik olabilir.",
   font: "Bazı harflerin karşılığı PDF’de yok, metin eksik veya yanlış olabilir.",
   order: "Metnin sırası tam anlaşılamadı.",
   table: "Tablo tam anlaşılamadı.",
@@ -115,8 +116,7 @@ export function describeFlow(model, { words, images, removed, drawings, tables, 
     ...words.missing.map(({ page }) => ({ kind: "missing", page })), ...(images.missing ?? []).map(({ page }) => ({ kind: "picture", page }))]);
   const taken = [
     heads.length && `yinelenen ${number(heads.length)} üstbilgi veya altbilgi`,
-    // Without a count: it also holds the numbers in a contents list and "1 / 3" twice.
-    removed.pageNumbers && "sayfa numaraları",
+    removed.pageNumbers && `${number(removed.pageNumbers)} sayfanın numarası`,
     // The picture of a scanned page gives way to its text.
     images.omitted && `${number(images.omitted)} sayfanın tarama görüntüsü`,
   ].filter(Boolean);

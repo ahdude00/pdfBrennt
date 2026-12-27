@@ -1,6 +1,6 @@
 // Pictures of a PDF as files for an EPUB, without a canvas: decoded pixels become a lossless
 // PNG, and a JPEG that every reader shows like the PDF keeps its own bytes.
-import { unzlibSync, Zlib } from "fflate";
+import { Unzlib, Zlib } from "fflate";
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   let value = index;
@@ -194,7 +194,7 @@ const latin = new TextDecoder("latin1");
 // one begins with its own "12 0 obj".
 export class PdfBytes {
   #bytes;
-  #places = null;
+  #places = null; // "12 0" → where the object starts, or null when there is more than one
 
   constructor(bytes) {
     this.#bytes = bytes;
@@ -204,6 +204,8 @@ export class PdfBytes {
     if (!this.#places) {
       this.#places = new Map();
       const bytes = this.#bytes;
+      // A PDF attached inside this one has objects with the same numbers.
+      if (contains(bytes, "%PDF-", 1024)) return -1;
       const digit = value => value >= 0x30 && value <= 0x39;
       for (let at = bytes.indexOf(0x6a, 5); at >= 0; at = bytes.indexOf(0x6a, at + 1)) {
         if (bytes[at - 1] !== 0x62 || bytes[at - 2] !== 0x6f || bytes[at - 3] > 0x20) continue;
@@ -212,8 +214,9 @@ export class PdfBytes {
         if (start === at - 3 || bytes[start - 1] > 0x20) continue;
         start -= 1;
         while (digit(bytes[start - 1])) start -= 1;
-        // The last one counts: later versions are appended to the file.
-        this.#places.set(latin.decode(bytes.subarray(start, at - 3)).replace(/\s/, " "), at + 1);
+        const name = latin.decode(bytes.subarray(start, at - 3)).replace(/\s/, " ");
+        // Which of two is meant only the reader of the whole file knows.
+        this.#places.set(name, this.#places.has(name) ? null : at + 1);
       }
     }
     return this.#places.get(`${number} ${generation}`) ?? -1;
@@ -234,6 +237,8 @@ export class PdfBytes {
     const size = Number(length?.[2] ? /^\s*(\d+)/.exec(this.#text(length[1], length[2], 32))?.[1] : length?.[1]);
     if (!size) return null;
     const from = this.#at(number, generation) + start.index + start[0].length;
+    // pdf.js looks for the end itself when the length is wrong; here the picture would be cut.
+    if (!/^\s*endstream/.test(latin.decode(this.#bytes.subarray(from + size, from + size + 16)))) return null;
     return { dictionary, data: this.#bytes.subarray(from, from + size) };
   }
 
@@ -251,7 +256,7 @@ export class PdfBytes {
     const components = Number(/\/N\s+(\d)/.exec(found?.dictionary ?? "")?.[1]);
     if (components !== 3) return components === 1 ? 1 : null;
     try {
-      const bytes = /\/Fl(ateDecode)?\b/.test(found.dictionary) ? unzlibSync(found.data) : found.data;
+      const bytes = /\/Fl(ateDecode)?\b/.test(found.dictionary) ? inflate(found.data, 8 * 1024 * 1024) : found.data;
       return /s\0?R\0?G\0?B/.test(latin.decode(bytes.subarray(0, 4096))) ? 3 : null;
     } catch {
       return null;
@@ -279,10 +284,33 @@ export class PdfBytes {
   }
 }
 
+function contains(bytes, text, from) {
+  const codes = [...text].map(letter => letter.charCodeAt(0));
+  for (let at = bytes.indexOf(codes[0], from); at >= 0; at = bytes.indexOf(codes[0], at + 1)) {
+    if (codes.every((code, index) => bytes[at + index] === code)) return true;
+  }
+  return false;
+}
+
+// A few bytes can unpack to gigabytes, so it stops at `limit`.
+export function inflate(data, limit) {
+  const parts = [];
+  let size = 0;
+  let done = false;
+  const stream = new Unzlib((part, last) => {
+    size += part.length;
+    if (size > limit) throw new Error("The unpacked data is too large.");
+    parts.push(part);
+    done = last;
+  });
+  for (let at = 0; at < data.length && !done; at += 16384) stream.push(data.subarray(at, at + 16384), at + 16384 >= data.length);
+  return joinBytes(parts);
+}
+
 // Some programs pack the JPEG once more.
 function unpack(data, filter) {
   if (!data) return null;
-  if (/^(FlateDecode|Fl)$/.test(filter)) return unzlibSync(data);
+  if (/^(FlateDecode|Fl)$/.test(filter)) return inflate(data, 64 * 1024 * 1024);
   if (!/^(ASCII85Decode|A85)$/.test(filter)) return null;
   const output = new Uint8Array(Math.ceil(data.length / 5) * 4 + 4);
   let length = 0;

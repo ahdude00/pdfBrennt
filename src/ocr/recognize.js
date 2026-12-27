@@ -65,15 +65,25 @@ function grayPixels(canvas) {
   return { gray, width, height, blank: ink < gray.length * 0.0002 };
 }
 
-// Reads a page that is turned by `turn` degrees. `words` are in the units of the page.
-async function read(page, canvas, engine, turn, dpi) {
+// The engine would make this file itself, and fail without an answer when it is ended meanwhile.
+async function pngBytes(canvas) {
+  const blob = await new Promise(resolve => { canvas.toBlob(resolve, "image/png"); });
+  if (!blob) throw new Error("Sayfanın görüntüsü hazırlanamadı.");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+// Reads a page that is turned by `turn` degrees. `words` are in the units of the page. `check`
+// throws when the visitor has stopped.
+async function read(page, canvas, engine, turn, dpi, check) {
   await draw(page, canvas, viewportAt(page, layoutDpi, turn));
   const { gray, width, height, blank } = grayPixels(canvas);
   if (blank) return { words: [], confidence: 0, blank };
   const viewport = viewportAt(page, dpi, turn);
   const { transform, toPage } = straighten(estimateSkew(gray, width, height), viewport.width, viewport.height);
   await draw(page, canvas, viewport, transform);
-  const { data } = await engine.recognize(canvas, {}, { text: false, blocks: true });
+  const image = await pngBytes(canvas);
+  check();
+  const { data } = await engine.recognize(image, {}, { text: false, blocks: true });
 
   const at = (x, y) => viewport.convertToPdfPoint(...toPage(x, y));
   const words = [];
@@ -93,16 +103,16 @@ async function read(page, canvas, engine, turn, dpi) {
 
 // Reads a page and finds out whether it was scanned sideways or upside down. `guess` is how the
 // page before lay.
-async function readUpright(page, canvas, engine, guess) {
-  const first = await read(page, canvas, engine, guess, readingDpi);
+async function readUpright(page, canvas, engine, guess, check) {
+  const first = await read(page, canvas, engine, guess, readingDpi, check);
   if (first.blank || first.confidence >= goodConfidence) return { ...first, turn: guess };
   let best = { turn: guess, confidence: first.confidence };
   for (const turn of [0, 90, 270, 180].filter(value => value !== guess)) {
-    const { confidence } = await read(page, canvas, engine, turn, probeDpi);
+    const { confidence } = await read(page, canvas, engine, turn, probeDpi, check);
     if (confidence > best.confidence + 10) best = { turn, confidence };
     if (confidence >= 80) break;
   }
-  return best.turn === guess ? { ...first, turn: guess } : { ...await read(page, canvas, engine, best.turn, readingDpi), turn: best.turn };
+  return best.turn === guess ? { ...first, turn: guess } : { ...await read(page, canvas, engine, best.turn, readingDpi, check), turn: best.turn };
 }
 
 // Text that the page already has, such as the line of an electronic signature on a scan.
@@ -168,7 +178,7 @@ export async function recognizePdf(file, { progress = () => {}, signal } = {}) {
         const { number, text } = scanned[next];
         next += 1;
         const page = await pdf.getPage(number);
-        const { words, turn, confidence, blank } = await readUpright(page, canvas, engine, guess);
+        const { words, turn, confidence, blank } = await readUpright(page, canvas, engine, guess, check);
         page.cleanup();
         if (confidence >= goodConfidence) guess = turn;
         const reliable = confidence >= leastConfidence ? words.filter(isReliable) : [];

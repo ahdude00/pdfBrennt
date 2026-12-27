@@ -384,10 +384,9 @@ function markStops(leaf) {
 function placeAsides(nodes, own, leaf) {
   for (const node of own) {
     const top = node.kind === "text" ? node.block.lines[0].base : node.top;
-    let at = -1;
-    nodes.forEach((other, index) => {
-      if (other.leaf.page === leaf.page && !other.leaf.aside && (other.kind === "text" ? other.block.lines[0].box[1] : other.top) <= top) at = index;
-    });
+    let at = nodes.length - 1;
+    while (at >= 0 && nodes[at].leaf.page === leaf.page && (nodes[at].leaf.aside || (nodes[at].kind === "text" ? nodes[at].block.lines[0].box[1] : nodes[at].top) > top)) at -= 1;
+    if (nodes[at]?.leaf.page !== leaf.page) at = -1;
     while (at >= 0 && nodes[at + 1]?.leaf.aside && nodes[at + 1].leaf.page === leaf.page) at += 1;
     if (at < 0) nodes.push(node);
     else nodes.splice(at + 1, 0, node);

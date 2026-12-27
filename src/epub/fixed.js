@@ -1,7 +1,7 @@
 // The book that keeps the layout: one document for each page of the PDF, with one SVG that holds
 // real text, drawings and pictures at their places.
 import { packageEpub } from "./package.js";
-import { cleanText, escapeXml, safeUrl } from "./xml.js";
+import { cleanText, definitionsFor, escapeXml, safeUrl } from "./xml.js";
 
 const css = `html,body{margin:0;padding:0;background:#fff}
 svg{display:block;background:#fff;-webkit-text-size-adjust:none;text-size-adjust:none}
@@ -45,23 +45,22 @@ function fontRules(id, font, files) {
 }
 
 // A clip that goes around the whole piece.
-const clipped = /^<clipPath id="(c\d+)">(.*?)<\/clipPath><g clip-path="url\(#\1\)">([^]*)<\/g>$/;
+const clipped = /^(<g clip-path="url\(#\w+\)">)([^]*)<\/g>$/;
 
-// Every item brings its own clip. Neighbours with the same one share it, which keeps charts with
-// thousands of points small.
+// Neighbours with the same clip share one group, which keeps charts with thousands of points
+// small.
 function shareClips(pieces) {
   let result = "";
   let open = null;
   const close = () => {
-    if (open?.inner.length > 1) result += `${open.gap}<clipPath id="${open.id}">${open.shape}</clipPath><g clip-path="url(#${open.id})">${shareClips(open.inner)}</g>`;
-    else if (open) result += open.gap + open.source;
+    if (open) result += `${open.gap}${open.start}${shareClips(open.inner)}</g>`;
     open = null;
   };
   for (const { gap, svg } of pieces) {
-    const [, id, shape, inner] = clipped.exec(svg) ?? [];
-    if (id && balanced(inner)) {
-      if (open?.shape !== shape) close();
-      open ??= { id, shape, gap, source: svg, inner: [] };
+    const [, start, inner] = clipped.exec(svg) ?? [];
+    if (start && balanced(inner)) {
+      if (open?.start !== start) close();
+      open ??= { start, gap, inner: [] };
       open.inner.push({ gap: open.inner.length ? gap : "", svg: inner });
     } else {
       close();
@@ -124,8 +123,9 @@ function pageSvg(page, pageCount) {
   let before = null;
   for (const item of page.items) {
     const alt = item.type === "image" && item.mark ? alts.get(item.mark) : null;
-    // Older readers only know the prefixed name.
-    const finish = text => text.replaceAll("<image href=", `<image${alt ? ` role="img" aria-label="${escapeXml(alt).replace(/\s+/g, " ")}"` : ""} xlink:href=`);
+    const picture = `<image${alt ? ` role="img" aria-label="${escapeXml(alt).replace(/\s+/g, " ")}"` : ""} xlink:href=`;
+    // Older readers only know the prefixed name. A function, because "$" has a meaning in a text.
+    const finish = text => text.replaceAll("<image href=", () => picture);
     let svg = finish(item.svg);
     // The link goes around the text it belongs to, so that it is read as one.
     const link = item.type === "path" ? null : links.find(({ box }) => inside(box, item.box));
@@ -144,7 +144,9 @@ function pageSvg(page, pageCount) {
   }
   const areas = links.filter(({ used }) => !used).map(({ box, href }) =>
     `\n<a xlink:href="${escapeXml(href)}" aria-label="${escapeXml(href)}"><rect x="${box[0]}" y="${box[1]}" width="${round(box[2] - box[0])}" height="${round(box[3] - box[1])}" fill-opacity="0"/></a>`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${page.width} ${page.height}" width="${Math.round(page.width)}" height="${Math.round(page.height)}">${cleanText(shareClips(pieces) + areas.join(""))}</svg>`;
+  const body = shareClips(pieces);
+  const defs = definitionsFor(body, key => page.defs?.get(key)).replaceAll("<image href=", "<image xlink:href=");
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${page.width} ${page.height}" width="${Math.round(page.width)}" height="${Math.round(page.height)}">${cleanText(defs + body + areas.join(""))}</svg>`;
 }
 
 const round = value => Math.round(value * 100) / 100;

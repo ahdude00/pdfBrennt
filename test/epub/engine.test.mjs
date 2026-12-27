@@ -67,15 +67,15 @@ test("the report names what is missing, doubtful and left out", () => {
   });
   assert.deepEqual(report.kept, [["Sayfa", "1.200"], ["Kelime", "4.990 / 5.000"], ["Resim", "2 / 3"], ["Tablo", "2"]]);
   assert.deepEqual(report.checks.map(({ kind, pages }) => [kind, pages]), [["missing", "7"], ["image", "2"], ["picture", "4"], ["scan", "3"], ["table", "8-9"], ["other", "5"]]);
-  assert.match(report.removed, /yinelenen 1 üstbilgi veya altbilgi, sayfa numaraları/);
+  assert.match(report.removed, /yinelenen 1 üstbilgi veya altbilgi, 1\.180 sayfanın numarası/);
   assert.deepEqual(report.details.map(({ lines }) => lines), [["Sayfa 7: kayıp", "Sayfa 7: söz"], ["Bölüm 1 · sayfa 2-4, 9"]]);
   assert.equal(report.scanned, 1);
 });
 
 test("a damaged page has a sentence of its own, other warnings share one", () => {
-  const warnings = [{ code: "page", page: 2 }, { code: "substitute", page: 3 }, { code: "shading", page: 1 }, { code: "color", page: 3 }];
+  const warnings = [{ code: "page", page: 2 }, { code: "substitute", page: 3 }, { code: "shading", page: 1 }, { code: "color", page: 3 }, { code: "form", page: 1 }];
   const { checks } = describeFixed({ pages: [{ number: 1, items: [] }], warnings }, []);
-  assert.deepEqual(checks.map(({ kind, pages }) => [kind, pages]), [["page", "2"], ["other", "1, 3"]]);
+  assert.deepEqual(checks.map(({ kind, pages }) => [kind, pages]), [["page", "2"], ["form", "1"], ["other", "1, 3"]]);
   assert.match(checks[0].text, /hasarlı/);
 });
 

@@ -105,10 +105,33 @@ function typeOf(items, index) {
 const flags = ["bold", "italic", "mono", "sup", "sub", "strike", "underline", "color", "link"];
 const sameStyle = (a, b) => flags.every(flag => flag === "link" ? sameTarget(a.link, b.link) : (a[flag] || null) === (b[flag] || null));
 
+// While a text grows it is kept in portions of this many letters, and every look back ends there.
+// Otherwise the work for a line would grow with the length of the paragraph.
+const portion = 1500;
+
 function push(runs, run) {
   const last = runs.at(-1);
-  if (last && sameStyle(last, run)) last.text += run.text;
+  if (last && last.text.length < portion && sameStyle(last, run)) last.text += run.text;
   else runs.push({ ...run });
+}
+
+// Puts the portions together again.
+function joinPortions(runs) {
+  const joined = [];
+  let parts = [];
+  const close = () => {
+    if (joined.length) joined.at(-1).text = parts.join("");
+  };
+  for (const run of runs) {
+    if (joined.length && sameStyle(joined.at(-1), run)) parts.push(run.text);
+    else {
+      close();
+      joined.push({ ...run });
+      parts = [run.text];
+    }
+  }
+  close();
+  return joined;
 }
 
 const raisedDigits = "⁰¹²³⁴⁵⁶⁷⁸⁹";
@@ -213,7 +236,7 @@ export function makeRuns(lines, book, { skip = 0, page = null, plain = false } =
     run.text = run.text.trimEnd();
     if (run.text || /^\s/.test(next.text)) next.text = ` ${next.text.trimStart()}`;
   }
-  return runs.filter(run => run.text);
+  return joinPortions(runs.filter(run => run.text));
 }
 
 export const runsText = runs => runs.map(run => run.text).join("");
@@ -223,7 +246,7 @@ export function withoutBold(runs, others = []) {
   const joined = [];
   for (const { bold, ...run } of runs) {
     for (const name of others) delete run[name];
-    push(joined, run);
+    joined.push(run);
   }
-  return joined;
+  return joinPortions(joined);
 }

@@ -24,7 +24,6 @@ function isFractionBar(from, to, own, items) {
 
 function readStroke({ at, from, to }, thickness, items, uprights, size) {
   if (to - from < size * 0.15) return null;
-  if (uprights.some(line => (Math.abs(line.at - from) < 1.5 || Math.abs(line.at - to) < 1.5) && line.from < at + 1.5 && line.to > at - 1.5 && line.to - line.from > size * 0.5)) return null;
   const near = items.filter(item => Math.abs(item.base - at) < item.size * 1.6 && overlapX(item.box, [from, 0, to, 0]) > 0);
   // The line of text whose letters lie at the height of the stroke.
   const rows = [];
@@ -39,6 +38,7 @@ function readStroke({ at, from, to }, thickness, items, uprights, size) {
     row.covered.push(...covered);
   }
   if (!rows.length) return null;
+  if (uprights.some(line => (Math.abs(line.at - from) < 1.5 || Math.abs(line.at - to) < 1.5) && line.from < at + 1.5 && line.to > at - 1.5 && line.to - line.from > size * 0.5)) return null;
   const { base, size: letter, items: own, covered } = rows.reduce((a, b) => b.covered.length > a.covered.length ? b : a);
   if (isFractionBar(from, to, { base, size: letter }, near)) return null;
   const lift = (base - at) / letter;
@@ -55,8 +55,7 @@ function readStroke({ at, from, to }, thickness, items, uprights, size) {
 
 // Marks the letters under the strokes of a path: item.strokes = [{ kind, from, to }].
 // Returns "strike", "underline", "unsure" or null when the path is something else.
-export function markStrokes(path, segments, uprights, size) {
-  const items = segments.flatMap(segment => segment.items);
+export function markStrokes(path, items, uprights, size) {
   const lines = readLines(path);
   if (lines.other || !lines.level.length || lines.upright.length || lines.rectangles.length) return null;
   const thickness = lines.level.length === 1 ? path.box[3] - path.box[1] : path.width || 0.5;

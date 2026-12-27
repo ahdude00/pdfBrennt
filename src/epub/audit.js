@@ -40,6 +40,8 @@ function* blockTexts(block) {
   else if (block.runs) yield (block.type === "note" ? block.marker || "" : "") + runText(block.runs);
 }
 
+const most = 4e8; // letters looked through for parts of words, about a second
+
 // The texts of the book. Whatever was found once is taken out, so a word that stands there
 // twice has to be found twice.
 class Shelf {
@@ -47,6 +49,7 @@ class Shelf {
     this.texts = [];
     this.words = new Map();
     this.pieces = null;
+    this.effort = 0;
   }
 
   add(page, text) {
@@ -55,8 +58,10 @@ class Shelf {
     const entry = { page, words, free: words.map(() => true) };
     this.texts.push(entry);
     words.forEach((word, index) => {
-      if (!this.words.has(word)) this.words.set(word, []);
-      this.words.get(word).push({ entry, index });
+      if (!this.words.has(word)) this.words.set(word, { pages: new Map(), order: null });
+      const { pages } = this.words.get(word);
+      if (!pages.has(page)) pages.set(page, []);
+      pages.get(page).push({ entry, index });
     });
   }
 
@@ -64,23 +69,17 @@ class Shelf {
   takeWord(page, word) {
     const places = this.words.get(word);
     if (!places) return false;
-    if (places.next === undefined) {
-      places.sort((a, b) => a.entry.page - b.entry.page);
-      places.next = 0;
+    // The nearest page first: this one, the one before, the next one, then further back.
+    let list = [page, page - 1, page + 1].map(number => places.pages.get(number)).find(found => found?.length);
+    if (!list) {
+      places.order ??= [...places.pages.keys()].sort((a, b) => a - b);
+      while (places.order.length && !places.pages.get(places.order.at(-1)).length) places.order.pop();
+      const before = places.order.findLast(number => number < page && places.pages.get(number).length);
+      list = places.pages.get(before);
     }
-    while (places.next < places.length && !places[places.next].entry.free[places[places.next].index]) places.next += 1;
-    let best = null;
-    let nearest = Infinity;
-    for (let at = places.next; at < places.length && places[at].entry.page <= page + 1; at += 1) {
-      const { entry, index } = places[at];
-      const far = entry.page <= page ? page - entry.page : 1.5;
-      if (far >= nearest || !entry.free[index]) continue;
-      best = places[at];
-      nearest = far;
-      if (!far) break;
-    }
-    if (!best) return false;
-    best.entry.free[best.index] = false;
+    if (!list?.length) return false;
+    const { entry, index } = list.pop();
+    entry.free[index] = false;
     return true;
   }
 
@@ -99,7 +98,13 @@ class Shelf {
         });
       }
     }
-    const found = this.pieces.findLast(piece => piece.page <= page + 1 && piece.text.includes(part));
+    // Few words need this. When thousands do, the book is broken anyway, and the search stops
+    // before it takes minutes.
+    const found = this.effort < most ? this.pieces.findLast(piece => {
+      if (piece.page > page + 1) return false;
+      this.effort += piece.text.length + 20;
+      return piece.text.includes(part);
+    }) : null;
     if (!found) return false;
     const at = found.text.indexOf(part);
     const rest = found.text.slice(at + part.length);
@@ -226,7 +231,7 @@ export function auditBook(model, book) {
     for (const item of page.items) {
       if (item.type === "text") continue;
       // Patterns and masks hold pictures as well.
-      const inside = [...(item.svg || "").matchAll(/href="images\/([^"#?]+)"/g)].map(([, name]) => name);
+      const inside = [...[...(item.svg || "").matchAll(/href="images\/([^"#?]+)"/g)].map(([, name]) => name), ...(item.images ?? [])];
       for (const name of item.type === "image" ? [item.name, ...inside] : inside) {
         names.add(name);
         if (!firstPage.has(name)) firstPage.set(name, page.number);

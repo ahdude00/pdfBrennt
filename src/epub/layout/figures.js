@@ -180,7 +180,7 @@ export function drawingParts(figure, page) {
 }
 
 // Patterns and masks hold pictures as well.
-const imageNames = item => [...(item.type === "image" ? [item.name] : []), ...[...item.svg.matchAll(/href="images\/([^"#?]+)"/g)].map(([, name]) => name)];
+const imageNames = item => [...(item.type === "image" ? [item.name] : []), ...[...item.svg.matchAll(/href="images\/([^"#?]+)"/g)].map(([, name]) => name), ...(item.images ?? [])];
 
 export function figureBlock(figure, sheet, column, caption) {
   const { page } = sheet;
