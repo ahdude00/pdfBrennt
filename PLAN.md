@@ -91,7 +91,18 @@ Ekran iki çıktı sunar. **Rahat oku** yeniden akan, **Düzeni koru** sayfa dü
 - `src/epub/flow.js`, `src/epub/fixed.js` ve `src/epub/package.js` EPUB dosyasını yazar. Dönüşüm ekranı `src/epub/convert.js`, worker tarafı `src/epub/engine.js` içindedir. Okunan sayfalar worker’a parçalar halinde gönderilir. Her kitap `src/pdf-worker.js` içinde kendi worker’ında hazırlanır; **Durdur** kaynak belgeyi kapatır ve bu worker’ı hemen sonlandırır. İç içe worker açamayan tarayıcıda kitap aynı worker’da hazırlanır, çalışan adım bitince durur.
 - Metin içermeyen sayfalar seçimde bulunur ve mevcut metin tanıma (`src/ocr/recognize.js`) dönüşümden önce çalıştırılır.
 
-TODO (ana oturum): ölçülen kalite sayılarını buraya ekle (belgeler, paragraf, başlık, üstbilgi ve kelime oranları, ölçüm yöntemi ve tarih).
+Yayın şartı, gerçek belgelerde paragraf, başlık ve üstbilgide Calibre’yi geçmek, kelimelerde ona yetişmekti. Ölçüm geliştirmede kullanılmayan 13 belgede (1.527 sayfa; İngilizce, Fransızca, Portekizce ve bir Türkçe belge) Calibre 7.6.0’ın dört ayarından belge başına en iyisiyle yapıldı (Aralık 2026). Değerler belge ortalamasıdır:
+
+| | İlk ölçüm | Son sürüm | Calibre | Son sürümde önde / geride / eşit |
+| --- | --- | --- | --- | --- |
+| Paragraf (F1) | 94,5 | 94,6 | 79,5 | 13 / 0 / 0 |
+| Başlık (F1) | 84,4 | 85,7 | 23,9 | 12 / 1 / 0 |
+| Metinde kalan üstbilgi ve altbilgi | %3,4 | %1,5 | %99,1 | 12 / 0 / 0 (bir belgede yok) |
+| Bulunan kelime | %99,56 | %99,56 | %99,41 | 2 / 0 / 11 |
+
+Tarafsız sonuç ilk ölçümdür. Ondan sonra düzen çözümleme, bu belgelerde görülen genel hata türlerine göre bir tur daha iyileştirildi; belgelerin kendisi kullanılmadı. Kelimede 0,5, paragraf ve başlıkta 1 puanlık fark eşit sayıldı. Bütün kelimeler birlikte sayıldığında Calibre 0,02 puan öndedir. 13 kitapta EPUBCheck hatası yoktur. Belgelerin çoğu teknik kılavuzdur; roman, ders kitabı ve gerçek mahkeme evrakı ölçülmedi. Yöntem ve tekrar etme adımları `tools/epub/README.md` dosyasındadır. Belge listesi artık açık olduğu için sonraki bir karar başka belgeler ister.
+
+Bilinen sınırlar: formüller ve cümle içindeki kesirler, çizgisiz tablolar, dergi gibi karmaşık sayfalar ve taranmış sayfalardaki tablolar bozulabilir. Taramalarda imza ve resimler yalnızca **Düzeni koru** ile korunur.
 
 Fiziksel telefonda, iOS Safari’de, e-kitap okuyucularda ve Kindle’a gönderme hizmetinde deneme bekliyor.
 

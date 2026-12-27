@@ -1,0 +1,18 @@
+{
+ "set": "holdout",
+ "docs": [
+  {"id": "h01", "pdf": "gnucash-docs:usr/share/doc/gnucash-docs/gnucash-guide-pt.pdf", "html": ["gnucash-docs:usr/share/doc/gnucash-docs/gnucash-guide-pt/index.html"], "follow": "next", "heads": {"top": 60, "bottom": 740}, "language": "pt", "made": "DocBook, Apache FOP"},
+  {"id": "h02", "pdf": "rasmol-doc:usr/share/doc/rasmol-doc/manualA4.pdf", "html": ["rasmol-doc:usr/share/doc/rasmol-doc/html/rasmol.html"], "heads": {"bottom": 765}, "language": "en", "made": "Microsoft Word, Mac OS X Quartz"},
+  {"id": "h03", "pdf": "hackrf-doc:usr/share/doc/hackrf/hackrf.pdf", "html": ["hackrf-doc:usr/share/doc/hackrf/html/index.html"], "follow": true, "main": "//div[@class='document']", "skipFiles": ["genindex", "search"], "skip": ["//div[@class='highlight-default notranslate']/a"], "heads": {"top": 48, "bottom": 735}, "language": "en", "made": "Sphinx, pdfTeX"},
+  {"id": "h04", "pdf": "texworks-help-fr:usr/share/doc/texworks-help-fr/manuel.pdf", "html": ["texworks-help-fr:usr/share/texworks-help/fr/index.html"], "follow": true, "skip": ["//div[@class='crosslinks']"], "heads": {"top": 113, "bottom": 735}, "language": "fr", "made": "LaTeX, LuaTeX"},
+  {"id": "h05", "pdf": "drbd-doc:usr/share/doc/drbd-doc/drbd-users-guide.pdf", "html": ["drbd-doc:usr/share/doc/drbd-doc/users-guide/drbd-users-guide.html"], "heads": {"bottom": 812}, "language": "en", "made": "Asciidoctor PDF, Prawn"},
+  {"id": "h06", "pdf": "haskell98-report:usr/share/doc/haskell98-report/haskell98-report.pdf", "html": ["haskell98-report:usr/share/doc/haskell98-report/html/haskell98-report-html/index.html"], "follow": true, "heads": {"top": 90, "bottom": 730}, "language": "en", "made": "LaTeX, dvips, Ghostscript"},
+  {"id": "h07", "pdf": "gitmagic:usr/share/doc/gitmagic/gitmagic.pdf", "html": ["gitmagic:usr/share/doc/gitmagic/gitmagic.html"], "heads": {"top": 62, "bottom": 725}, "language": "en", "made": "DocBook, LaTeX, pdfTeX"},
+  {"id": "h08", "pdf": "python-reportlab-doc:usr/share/doc/python-reportlab-doc/reportlab-userguide.pdf", "heads": {"top": 48, "bottom": 778}, "language": "en", "made": "ReportLab", "headingsFrom": "bookmarks", "truth": "by hand, pages 6-9, 56, 57, 75-78"},
+  {"id": "h09", "pdf": "texlive-lang-european:usr/share/doc/texlive-doc/latex/lshort-turkish/lshort-tr.pdf", "heads": {"top": 110}, "language": "tr", "made": "LaTeX, pdfeTeX", "headingsFrom": "bookmarks", "truth": "by hand, pages 15-21"},
+  {"id": "h10", "pdf": "libhyphen-dev:usr/share/doc/libhyphen-dev/tb87nemeth.pdf", "heads": {"top": 60, "bottom": 735}, "language": "en", "made": "LaTeX, two columns", "truth": "by hand"},
+  {"id": "h11", "pdf": "winff-doc:usr/share/doc/winff/WinFF.fr.pdf", "language": "fr", "made": "LibreOffice Writer, tagged", "truth": "by hand, from the tags of the PDF"},
+  {"id": "h12", "pdf": "raster3d-doc:usr/share/doc/raster3d/R3D_manual.pdf", "html": ["raster3d-doc:usr/share/doc/raster3d/html/*.html"], "heads": {"top": 40, "bottom": 718}, "language": "en", "made": "FrameMaker, Ghostscript"},
+  {"id": "h13", "pdf": "grisbi-common:usr/share/doc/grisbi/fr/grisbi-manuel.pdf", "html": ["grisbi-common:usr/share/doc/grisbi/fr/grisbi-manuel[0-9]*.html"], "heads": {"top": 48, "bottom": 805}, "language": "fr", "made": "LaTeX, pdfTeX"}
+ ]
+}

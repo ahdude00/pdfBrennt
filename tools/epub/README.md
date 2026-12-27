@@ -10,12 +10,17 @@ python3 -I tools/epub/selftest.py OUT r-faq                        # does the me
 
 Needs poppler (`pdftotext`, `pdfimages`), Calibre (`ebook-convert`, measured with 7.6.0), Python with `lxml`, `pypdf` and `pdfminer.six`,
 Node, and Java for EPUBCheck. The documents come from Ubuntu packages and are not committed. `dev.json` is the set
-used while building. A second set, never shown to whoever works on the converter, decides about the release.
-Two dev documents have no HTML version; their truth was written by hand (start: `draft.py`) and cannot be fetched.
+used while building. `holdout.json` is the set that decided about the release. Nobody who worked on the converter saw
+its documents before that, but after the first of two measurements they were told the general kinds of errors. It is
+public now, so choose other documents for the next decision.
+
+Two dev documents and four holdout documents have no HTML version. Their truth was written by hand (start: `draft.py`)
+and holds the text of the documents, so it is not in the repository: without it `bench.py` still measures these six, but
+paragraphs only by the rule on printed lines and headings by the bookmarks.
 
 | File | Does |
 | --- | --- |
-| `corpus.py`, `dev.json` | downloads the packages, copies out PDF and HTML |
+| `corpus.py`, `dev.json`, `holdout.json` | downloads the packages, copies out PDF and HTML |
 | `bands.py` | shows where a PDF keeps its running heads, so a person can write the bands into the list |
 | `draft.py` | first draft of a hand-made truth |
 | `sources.py` | reads PDF (poppler), HTML and EPUB into words and blocks; uses none of our converter's code |
