@@ -76,12 +76,18 @@ def main():
             print("       expected", {key: value[1:] for key, value in wrong.items()})
         return seen
 
+    near = lambda value, slack: (value - slack, value + slack)
     base = score("perfect", perfect, {"recall": (0.999, 1), "parF1": (0.985, 1), "headF1": (0.97, 1),
                                               "headsLeft": (0, 1)})
 
+    listed = [["li", line.text] for line in truth.lines if id(line) in truth.contents and line.tokens
+              and line.page <= truth.pages / 5]        # an index with dots stands at the end
+    if listed:
+        score("perfect, with the printed contents in front", listed + perfect,
+              {"headsLeft": (0, 1), "splits": near(base["splits"], 2), "right": near(base["right"], 0)})
+
     prose = [at for at, (tag, content) in enumerate(perfect) if tag in ("p", "li") and len(content.split()) >= 16]
     count = max(3, len(prose) // 8)
-    near = lambda value, slack: (value - slack, value + slack)
 
     picked = set(chance.sample(prose, count))
     damaged = []

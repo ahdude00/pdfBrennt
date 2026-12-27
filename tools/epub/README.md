@@ -46,7 +46,8 @@ a quarter of the text that viewers show, so poppler alone would excuse that loss
   headings in parts that the HTML does not have count neither way. `level` compares the step
   (deeper, same, higher) between neighbouring headings.
 - **Heads left:** each printed page head and foot is looked for near the text of its page among the output words that
-  no body word claims, alone or glued into a paragraph. The bands on the page were set by hand.
+  no body word claims, alone or glued into a paragraph. The bands on the page were set by hand. The count is right to
+  within about one in twenty. In a book with a long printed list of figures it can count a few numbers too many.
 - **Lines lost:** printed body lines whose words are missing; in brackets those at a page edge. Lines of the
   printed table of contents are not included (`contents` in the JSON).
 - Tables (found / true, `m` = made), list items, pictures, drawings, size and time are for information.
@@ -60,4 +61,5 @@ Fixed before our converter was measured for the first time. Calibre runs with it
   more documents than we lose, each against the best Calibre setting for that very document.
 - Word recall and precision: our mean must not be more than 0.5 points below Calibre's.
 - Two results count as equal inside 0.5 points (words, heads, lines) or 1 point (paragraphs, headings). A document we
-  cannot convert counts as lost.
+  cannot convert counts as lost. "Matches" for words means these 0.5 points; the table without tolerance goes into the
+  report as well.

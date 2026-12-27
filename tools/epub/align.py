@@ -123,6 +123,10 @@ def align(a, b, units=()):
         if value >= 0:
             used[value] = True
     moved(a, b, out, used)
+    grow(a, b, out)
+    for value in out:
+        if value >= 0:
+            used[value] = True
     places = {}
     for at, word in enumerate(b):
         if not used[at]:
@@ -144,6 +148,20 @@ def align(a, b, units=()):
                 used[at + step] = True
             expected = at
     return out
+
+
+def grow(a, b, out, take=()):
+    """Words left over beside a match: when the next word on both sides is the same, it belongs to the match. For
+    the places in `take` this also holds when the word was matched elsewhere before."""
+    used = {value for value in out if value >= 0}
+    for step, places in ((1, range(len(a) - 1)), (-1, range(len(a) - 1, 0, -1))):
+        for at in places:
+            if out[at] >= 0 and (out[at + step] < 0 or out[at] + step in take) and 0 <= out[at] + step < len(b):
+                spot = out[at] + step
+                if spot not in used and a[at + step] == b[spot]:
+                    used.discard(out[at + step])
+                    out[at + step] = spot
+                    used.add(spot)
 
 
 def order_share(out):

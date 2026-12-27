@@ -1,7 +1,7 @@
 """The numbers: words, order, paragraphs, headings, running heads, tables, pictures of one EPUB against the truth."""
 import collections, difflib, re, statistics, unicodedata
 
-from align import align, order_share
+from align import align, grow, order_share
 from sources import tokens
 
 PROSE = {"p", "li", "dt", "dd", "h"}
@@ -278,13 +278,25 @@ def contents_lines(lines):
     return leader | {id(line) for line in lines if line.page in pages and not line.head}
 
 
-def release_contents(lines, places, contents, out, output_words, body_pages):
+def release_contents(lines, places, contents, out, body, output_words, body_pages):
     """An EPUB without the printed contents page must not have its left-over running heads explained by that page: a
-    contents line only keeps its match when the match lies among text of the same pages."""
+    contents line only keeps its match when the match lies among text of the same pages. Of a
+    contents page that is mostly in the EPUB, only the words matched far away from the rest of it are let go."""
     page_at = [0] * len(output_words)
     inside = {at for line in lines if id(line) in contents for at in places.get(id(line), ())}
+    groups = collections.defaultdict(list)
+    for at in inside:
+        groups[body_pages[at]].append(at)
+    astray, unsure = set(), set()
+    for group in groups.values():
+        found = [out[at] for at in group if out[at] >= 0]
+        if len(found) >= 0.7 * len(group):
+            middle = statistics.median(found)
+            astray.update(at for at in group if out[at] >= 0 and abs(out[at] - middle) > len(group) + 50)
+        else:
+            unsure.update(group)
     for at, value in enumerate(out):
-        if value >= 0 and at not in inside:
+        if value >= 0 and at not in unsure and at not in astray:
             page_at[value] = body_pages[at]
     before, last = [], 0
     for page in page_at:
@@ -294,10 +306,14 @@ def release_contents(lines, places, contents, out, output_words, body_pages):
     for at in range(len(page_at) - 1, -1, -1):
         following = page_at[at] or following
         after[at] = following
-    out = list(out)
-    for at in inside:
-        if out[at] >= 0 and not (before[out[at]] <= body_pages[at] + 1 and after[out[at]] >= body_pages[at] - 1):
+    out, freed = list(out), set()
+    for at in astray | unsure:
+        if out[at] >= 0 and (at in astray or not (before[out[at]] <= body_pages[at] + 1
+                                                  and after[out[at]] >= body_pages[at] - 1)):
+            freed.add(out[at])
             out[at] = -1
+    # The same words stand in the contents and over the section; the two copies may have been matched crosswise.
+    grow(body, output_words, out, take=freed)
     return out
 
 
@@ -391,7 +407,8 @@ def running_heads(lines, out, output_words, body_pages, known=()):
             for at in spot:
                 taken[at] = used[at] = True
             if len(samples) < 12:
-                samples.append(f"{line.page}: {line.text[:60]}")
+                around = " ".join(output_words[max(0, spot[0] - 4):spot[-1] + 5])
+                samples.append(f"{line.page}: {line.text[:60]} → {around[:120]}")
     return {"printed": total, "left": left, "samples": samples}
 
 
@@ -514,7 +531,7 @@ class Document:
         output = epub.units
         words, _ = spans(output)
         to_body = align(self.body, words, self.line_ranges)
-        to_body = release_contents(self.lines, self.places, self.contents, to_body, words, self.body_pages)
+        to_body = release_contents(self.lines, self.places, self.contents, to_body, self.body, words, self.body_pages)
         if self.units is not None:
             truth_words, ranges = spans(self.units)
             to_truth = align(truth_words, words, ranges)
