@@ -7,7 +7,7 @@ import { removeFurniture, removeRepeatedFigures, summarizeRemoved } from "./furn
 import { findCutDrawings, sortGraphics } from "./graphics.js";
 import { findHeadings } from "./headings.js";
 import { buildLists } from "./lists.js";
-import { attachBullets, codeLines, findCode, findMarkers, findNoteMarks } from "./markers.js";
+import { attachBullets, codeLines, findCode, findLabelRows, findMarkers, findNoteMarks } from "./markers.js";
 import { collectNotes, linkEndnotes, linkNotes } from "./notes.js";
 import { jumps, readingOrder } from "./order.js";
 import { absorbInline, continues, cutParagraphs, isCentered, measureBook, measureLeading, measureLimits } from "./paragraphs.js";
@@ -316,6 +316,7 @@ export function buildBook(model) {
     findNoteMarks(leaf, leaf.sheet.rules, book, leaf.sheet.page);
   }
   findMarkers(leaves);
+  leaves.filter(leaf => !leaf.entries).forEach(findLabelRows);
   book.words = collectWords(leaves.flatMap(leaf => leaf.lines), book.language);
 
   // Paragraphs of every leaf, with figures, rules and entries in their place.
@@ -375,7 +376,7 @@ function markStops(leaf) {
     if (!above) return;
     const between = leaf.figures.some(({ box, inline }) => !inline && centerY(box) > above.base - above.size * 0.5 && centerY(box) < line.base && overlapX(box, [leaf.x0, 0, leaf.x1, 0]) > 0 &&
       box[1] > above.base - above.size && box[3] < line.base);
-    if (leaf.single || between || (line.noteZone && !above.noteZone && !above.noteMark) || line.noteMark || line.underRule) leaf.stops.add(index);
+    if (leaf.single || line.label || between || (line.noteZone && !above.noteZone && !above.noteMark) || line.noteMark || line.underRule) leaf.stops.add(index);
   });
 }
 
@@ -448,7 +449,7 @@ function joinNodes(nodes, book, removed) {
         continue;
       }
       const line = before?.lines.at(-1);
-      if (before && !before.code && !block.marker && !block.lines[0].marker && (before.leaf !== block.leaf || open.stopped) && !before.leaf.single && !block.leaf.single &&
+      if (before && !before.code && !block.marker && !block.lines[0].marker && !block.lines[0].label && (before.leaf !== block.leaf || open.stopped) && !before.leaf.single && !block.leaf.single &&
         continues(line, block.lines[0], { leaf: line.leaf, nextLeaf: block.leaf, after: block.lines[1], book })) {
         before.lines.push(...block.lines);
         open.stopped = false;
@@ -459,7 +460,7 @@ function joinNodes(nodes, book, removed) {
       if (parked && !small) {
         const { block: first } = parked.node;
         const last = first.lines.at(-1);
-        if (!block.marker && !block.lines[0].marker && (first.leaf !== block.leaf || parked.stopped) && startsLower(textOf(block.lines[0])) &&
+        if (!block.marker && !block.lines[0].marker && !block.lines[0].label && (first.leaf !== block.leaf || parked.stopped) && startsLower(textOf(block.lines[0])) &&
           continues(last, block.lines[0], { leaf: last.leaf, nextLeaf: block.leaf, after: block.lines[1], book })) {
           first.lines.push(...block.lines);
           open = parked.node;

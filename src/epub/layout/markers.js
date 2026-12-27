@@ -101,6 +101,39 @@ export function findMarkers(leaves) {
   }
 }
 
+// Reads "DAVACI   : Ayşe Örnek": where the colon and the value stand, and whether a gap or bold
+// type sets the label apart.
+function readLabel(line) {
+  if (!/^\s*\p{L}[^:]{0,38}:\s*\S/u.test(textOf(line)) || textOf(line).split(":")[0].trim().split(/\s+/).length > 5) return null;
+  const letters = line.items.flatMap(item => [...item.text].map((letter, index) => ({
+    letter, bold: item.bold, from: item.chars?.[index] ?? item.box[0], to: item.chars?.[index + 1] ?? item.box[2],
+  }))).filter(({ letter }) => letter.trim());
+  const at = letters.findIndex(({ letter }) => letter === ":");
+  const [label, colon, value] = [letters[at - 1], letters[at], letters[at + 1]];
+  if (!label || !value) return null;
+  const apart = Math.max(colon.from - label.to, value.from - colon.to) > line.size * 0.6 || (letters.slice(0, at).every(({ bold }) => bold) && !value.bold);
+  return { line, left: line.box[0], colon: colon.from, value: value.from, apart };
+}
+
+// Rows of a label, a colon and a value, as at the head of a court paper. Rows below each other
+// share the place of the colon or of the value, which running text does not. Each is a row of its
+// own, and its value goes on where it began.
+export function findLabelRows(leaf) {
+  let above = null;
+  leaf.lines.forEach((line, index) => {
+    const row = line.code || line.marker || line.noteZone ? null : readLabel(line);
+    if (!row) return;
+    const near = value => Math.abs(value) < line.size * 0.35;
+    if (above && index - above.index <= 5 && near(row.left - above.left) && (near(row.colon - above.colon) || near(row.value - above.value)) && (row.apart || above.apart)) {
+      for (const { line: own, value } of [above, row]) {
+        own.label = true;
+        own.textLeft = value;
+      }
+    }
+    above = { ...row, index };
+  });
+}
+
 const noteSign = /^\s*(\[?\d{1,3}\]?|[*†‡§¶]{1,3}|[a-z])\s*$/u;
 
 // Notes at the foot: small type that starts with a raised number or sign, often under a short rule.

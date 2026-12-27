@@ -576,6 +576,23 @@ test("signatures beside each other are read one after the other, labels with val
   assert.deepEqual(texts(labels, "paragraph").slice(1), ["DAVACI : Ahmet Yılmaz", "VEKİLİ : Av. Zeynep Kaya", "DAVALI : Mehmet Öz"]);
 });
 
+test("rows of a label, a colon and a value stay apart, a wrapped value stays with its row", () => {
+  const row = (label, value, base, width) => [text(label, 50, base, { bold: true }), text(`: ${value}`, 110, base, { width })];
+  const book = layout([[...paragraph(60, 4), ...row("DAVACI", "AYŞE ÖRNEK - Deneme Sok. No:1 İSTANBUL", 125, 190), ...row("VEKİLİ", "Av. ALİ DENEME", 138),
+    ...row("DAVALI", "MEHMET ÖRNEK - Uzun Mah. Deneme Cad.", 151, 190), text("Kadıköy/İSTANBUL", 115, 163), ...row("KONU", "Alacak", 176), ...paragraph(210, 5)]]);
+  assert.deepEqual(texts(book, "paragraph").slice(1, 5), ["DAVACI : AYŞE ÖRNEK - Deneme Sok. No:1 İSTANBUL", "VEKİLİ : Av. ALİ DENEME", "DAVALI : MEHMET ÖRNEK - Uzun Mah. Deneme Cad. Kadıköy/İSTANBUL", "KONU : Alacak"]);
+});
+
+test("colons in running text do not cut it", () => {
+  const lines = ["Üç şey gerekir ve bunların ilki şudur: sabır ile", "zaman: ikisi de az bulunur ve kolay harcanır, ama", "emek: o her yerde vardır diye anlatırdı ustamız ve", "sonra susardı."];
+  const book = layout([[...lines.map((content, index) => text(content, 50, 60 + index * 12, index < 3 ? { width: 250 } : {})), ...paragraph(130, 5)]]);
+  assert.equal(texts(book, "paragraph")[0], lines.join(" "));
+  // The colons stand below each other by chance, without a gap that sets a label apart.
+  const chance = ["Kural: önce dinle ve sonra konuş dedi yaşlı usta,", "ancak: kimse onu duymadı çünkü herkes kendi sesini", "arar: böyle gelmiş böyle gider bu işler diye", "ekledi."];
+  const second = layout([[...chance.map((content, index) => text(content, 50, 60 + index * 12, index < 3 ? { width: 250 } : {})), ...paragraph(130, 5)]]);
+  assert.equal(texts(second, "paragraph")[0], chance.join(" "));
+});
+
 test("a remark in small type below a table does not cut the paragraph around both", () => {
   const book = layout([paragraph(60, 6, { open: true }), [...grid([50, 120, 200, 300], [50, 66, 82, 98, 114]), ...cells(data, [50, 120, 200], 50, 16), text("Kaynak: ölçümler", 50, 126, { size: 8 }),
     ...paragraph(150, 5, { seed: 4 }).map((item, index) => index ? item : { ...item, text: item.text.toLowerCase() }), ...paragraph(230, 5)]]);
