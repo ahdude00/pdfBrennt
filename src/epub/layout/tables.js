@@ -3,7 +3,7 @@
 import { gridRows } from "./grid.js";
 import { buildLines, describe, textOf } from "./segments.js";
 import { readLines } from "./shapes.js";
-import { captionStart, endsSentence, leader } from "./text.js";
+import { captionStart, endsSentence, leader, startsLower } from "./text.js";
 import { centerY, clusterValues, holds, median, unionAll, width } from "./util.js";
 
 const numeric = text => /^[^\p{L}]*\p{N}[^\p{L}]*\p{L}{0,2}\W*$/u.test(text) || /^[-–—−*.]+$/.test(text);
@@ -216,7 +216,7 @@ const looksLikeTable = (table, rows) => table && table.columns > 1 && table.rows
   rows.filter(row => row.segments.length > 1).length >= rows.length * 0.5;
 
 // Tables with level lines only: above, below and under the head.
-export function tablesFromRules(rules, segments, { size, page, grown = [] }) {
+export function tablesFromRules(rules, segments, { size, page }) {
   const tables = [];
   const level = rules.filter(rule => rule.direction === "level" && width(rule.box) > size * 8).sort((a, b) => a.box[1] - b.box[1]);
   const used = new Set();
@@ -245,11 +245,24 @@ export function tablesFromRules(rules, segments, { size, page, grown = [] }) {
       words.forEach(segment => { segment.used = "table"; });
       group.slice(0, last + 1).forEach(rule => used.add(rule));
       const headLine = separators.length > 2 && separators[1] - separators[0] < (separators.at(-1) - separators[0]) * 0.5 ? separators[1] : null;
-      tables.push(finish({ type: "table", page, box: unionAll([box, ...grown]), ...table, headAt: headLine }));
+      tables.push(finish({ type: "table", page, box, ...table, headAt: headLine }));
       break;
     }
   }
   return { tables, used };
+}
+
+// In a spreadsheet the numbers stand at the right of their cells and the titles at the left, so
+// that a title seems to stand over the column before. Titles then go to the columns in order.
+function withShiftedHead(rows, size) {
+  const [head, ...rest] = rows;
+  if (rest.length < 2) return null;
+  const body = tableFromRows(rest.flatMap(row => row.segments), { size });
+  if (!body || body.columns !== head.segments.length || rest.some(row => row.segments.length !== body.columns)) return null;
+  const whole = tableFromRows(rows.flatMap(row => row.segments), { size });
+  if (whole?.columns === body.columns || head.segments.some(segment => numeric(textOf(segment)))) return null;
+  body.rows.unshift(head.segments.map((segment, column) => ({ column, colSpan: 1, rowSpan: 1, segments: [segment], box: segment.box })));
+  return body;
 }
 
 // Columns of short text without lines. Only a clear picture counts: at least three rows, and either
@@ -269,7 +282,7 @@ export function tablesFromAlignment(segments, { size, page, bands = [] }) {
     const striped = group.some(row => bands.some(box => row.segments.every(segment => holds(box, segment.box))));
     if (group.length < (striped ? 2 : 3)) continue;
     const words = group.flatMap(row => row.segments);
-    const table = tableFromRows(words, { size });
+    const table = withShiftedHead(group, size) || tableFromRows(words, { size });
     if (!table || table.columns < 2 || table.rows.length < (striped ? 2 : 3)) continue;
     const cells = table.rows.flat();
     const texts = cells.filter(cell => cell.segments.length);
@@ -282,6 +295,9 @@ export function tablesFromAlignment(segments, { size, page, bands = [] }) {
       return own.length ? own.filter(cell => numeric(cell.segments.map(textOf).join(" "))).length / own.length : 0;
     };
     const numbers = Array.from({ length: table.columns }, (_, column) => share(column)).filter(value => value > 0.7).length;
+    // Text in narrow columns fills them and goes on with small letters in every line.
+    const filled = texts.filter(cell => unionAll(cell.segments.map(segment => segment.box))[2] > cell.box[2] - size * 2.5).length;
+    if (!numbers && filled > texts.length * 0.6 && texts.filter(cell => startsLower(textOf(cell.segments[0]))).length > texts.length * 0.4) continue;
     if (!striped && !(numbers >= 1 && table.columns > numbers && !(table.columns === 2 && share(0) > 0.7)) && !(table.columns >= 3 && (numbers || table.rows.length >= 4))) continue;
     // Bullets and numbers in front of text are a list.
     if (table.columns === 2 && median(words.filter((_, index) => index % 2 === 0).map(segment => width(segment.box))) < size * 1.6) continue;

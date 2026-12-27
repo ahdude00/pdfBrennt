@@ -64,7 +64,7 @@ export function prepareSheet(source) {
   }
   if (!total && (large.length || covered)) sheet.photoOnly = true;
   sheet.slanted = sheet.scanned ? [] : texts.filter(item => !isLevel(item));
-  sheet.segments = buildSegments(prepareText(texts.filter(item => sheet.scanned || isLevel(item))));
+  sheet.segments = buildSegments(prepareText(texts.filter(item => sheet.scanned || isLevel(item))), sheet.scanned);
   if (sheet.photos.length) sheet.page = { ...page, items: page.items.filter(item => !sheet.photos.includes(item)) };
   return sheet;
 }

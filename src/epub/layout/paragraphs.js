@@ -52,7 +52,8 @@ export function measureLimits(leaf, obstacles, book) {
   let x0 = Math.min(...base.map(left));
   let x1 = Math.max(...base.map(right));
   // A few short lines do not show how wide the column is; other pages do.
-  const known = book.frames?.filter(frame => Math.abs(frame.x0 - x0) < book.size * 3.2 && frame.x1 > x1 - 2 && frame.x1 <= (leaf.wall ?? Infinity));
+  const known = book.frames?.filter(frame => frame.x1 > x1 - 2 && frame.x1 <= (leaf.wall ?? Infinity) &&
+    (Math.abs(frame.x0 - x0) < book.size * 3.2 || (frame.x0 < x0 && Math.abs(frame.x0 + frame.x1 - x0 - x1) < book.size)));
   if (lines.length < 10 && known?.length) {
     const frame = known.reduce((best, item) => item.count > best.count ? item : best);
     x0 = Math.min(x0, frame.x0);

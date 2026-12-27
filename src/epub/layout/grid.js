@@ -35,7 +35,44 @@ function covered(lines, at, from, to) {
 
 // lines: { level, upright, rectangles, other }. segments: the text inside the area.
 // Returns { xs, ys, cells: [{ row, column, rowSpan, colSpan, box, fill, segments }] } or null.
-export function findGrid(lines, segments, size) {
+export function findGrids(lines, segments, size) {
+  const cut = seamBetween(lines, size);
+  if (cut === null) {
+    const grid = findGrid(lines, segments, size);
+    return grid ? [grid] : null;
+  }
+  const part = (from, to) => ({
+    level: lines.level.filter(line => line.at > from - 1 && line.at < to + 1),
+    upright: lines.upright.map(line => ({ ...line, from: Math.max(line.from, from), to: Math.min(line.to, to) })).filter(line => line.to - line.from > 0.5),
+    rectangles: lines.rectangles.filter(({ box }) => (box[1] + box[3]) / 2 > from && (box[1] + box[3]) / 2 < to),
+    other: lines.other,
+  });
+  const middle = segment => (segment.box[1] + segment.box[3]) / 2;
+  const upper = findGrids(part(-Infinity, cut), segments.filter(segment => middle(segment) < cut), size);
+  const lower = findGrids(part(cut, Infinity), segments.filter(segment => middle(segment) >= cut), size);
+  return upper && lower ? [...upper, ...lower] : null;
+}
+
+// Two tables can touch. Then the upright lines inside the first all end where others begin.
+function seamBetween(lines, size) {
+  const upright = joinLines(lines.upright).filter(line => line.to - line.from > size * 0.7);
+  if (upright.length < 4) return null;
+  const [left, right] = [Math.min(...upright.map(line => line.at)), Math.max(...upright.map(line => line.at))];
+  const inner = upright.filter(line => line.at > left + size && line.at < right - size);
+  const wide = joinLines(lines.level).filter(line => line.to - line.from > (right - left) * 0.95).map(line => line.at).sort((a, b) => a - b);
+  for (const at of wide.slice(1, -1)) {
+    const above = inner.filter(line => line.to < at + 2);
+    const below = inner.filter(line => line.from > at - 2);
+    if (above.length < 2 || !below.length || above.length + below.length < inner.length) continue;
+    const places = clusterValues(above.map(line => line.at), tolerance);
+    // The lines right above count: a head row with merged cells still shares its lines with the rows below.
+    const shared = clusterValues(below.map(line => line.at), tolerance).filter(value => places.some(other => Math.abs(other - value) < tolerance * 1.5));
+    if (places.length >= 2 && !shared.length) return at;
+  }
+  return null;
+}
+
+function findGrid(lines, segments, size) {
   const level = joinLines(lines.level);
   const upright = joinLines(lines.upright);
   const minimum = size * 0.7;

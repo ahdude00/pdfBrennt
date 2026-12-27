@@ -27,8 +27,9 @@ export function buildLists(blocks) {
   let levels = [];
   for (const block of blocks) {
     if (block.type !== "item") {
-      // Notes stand between items at the foot of a page and do not end the list.
-      if (block.type !== "note") levels = [];
+      // Notes at the foot of a page and pictures beside the items do not end the list.
+      if (block.type !== "note" && !block.beside) levels = [];
+      delete block.beside;
       result.push(block);
       continue;
     }

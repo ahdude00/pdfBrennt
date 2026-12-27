@@ -63,15 +63,24 @@ class Shelf {
   // A text that runs over several pages belongs to the page it starts on.
   takeWord(page, word) {
     const places = this.words.get(word);
-    let best = -1;
+    if (!places) return false;
+    if (places.next === undefined) {
+      places.sort((a, b) => a.entry.page - b.entry.page);
+      places.next = 0;
+    }
+    while (places.next < places.length && !places[places.next].entry.free[places[places.next].index]) places.next += 1;
+    let best = null;
     let nearest = Infinity;
-    places?.forEach(({ entry }, index) => {
-      const far = entry.page <= page ? page - entry.page : entry.page === page + 1 ? 1.5 : Infinity;
-      if (far < nearest) [best, nearest] = [index, far];
-    });
-    if (best < 0) return false;
-    const [{ entry, index }] = places.splice(best, 1);
-    entry.free[index] = false;
+    for (let at = places.next; at < places.length && places[at].entry.page <= page + 1; at += 1) {
+      const { entry, index } = places[at];
+      const far = entry.page <= page ? page - entry.page : 1.5;
+      if (far >= nearest || !entry.free[index]) continue;
+      best = places[at];
+      nearest = far;
+      if (!far) break;
+    }
+    if (!best) return false;
+    best.entry.free[best.index] = false;
     return true;
   }
 
@@ -111,7 +120,10 @@ function pageWords(page) {
   const words = [];
   const seen = new Set();
   let previous = null;
+  const rings = texts.filter(item => /^[©®℗]$/.test(item.text.trim()));
   for (const item of texts) {
+    // The letter inside a ring that means © on its own.
+    if (rings.length && /^[crp]$/i.test(item.text.trim()) && rings.some(ring => overlap(ring.box, item.box) > 0.9)) continue;
     if (item.invisible && !ocr && texts.some(other => !other.invisible && overlap(other.box, item.box) > 0.3)) continue;
     // The same word painted twice at one place is a shadow or imitated bold type.
     const key = `${item.text.trim()}|${Math.round(item.size)}`;
@@ -151,21 +163,54 @@ export function auditBook(model, book) {
   const words = { source: 0, placed: 0, removed: 0, missing: [] };
   const omittedPhotos = new Set();
   const open = [];
+  let cut = null; // the first half of a word at the end of the page before
   for (const page of model.pages) {
     const { words: list, ocr } = pageWords(page);
     if (ocr) for (const item of page.items) if (item.type === "image") omittedPhotos.add(item.name);
     words.source += list.length;
-    for (const text of list) {
+    const halves = new Set();
+    // Both halves of a word that is cut at a line end count when the whole word is in the book.
+    const joined = (first, second) => /\p{L}[-\u2010\u00ad]$/u.test(first) && /^\p{Ll}/u.test(second) && shelf.takeWord(page.number, plain(first + second));
+    if (cut) {
+      const at = list.slice(0, 14).findIndex(text => joined(cut.text, text));
+      if (at >= 0) {
+        halves.add(at);
+        words.placed += 1;
+      } else open.push(cut);
+      cut = null;
+    }
+    list.forEach((text, index) => {
+      if (halves.has(index)) {
+        words.placed += 1;
+        return;
+      }
+      if (index < list.length - 1 && !halves.has(index + 1) && joined(text, list[index + 1])) {
+        halves.add(index + 1);
+        words.placed += 1;
+        return;
+      }
       const word = plain(text);
       if (shelf.takeWord(page.number, word)) words.placed += 1;
       else open.push({ page: page.number, text, word });
+    });
+    const last = open.findLast(entry => /\p{L}[-\u2010\u00ad]$/u.test(entry.text));
+    if (last?.page === page.number && page !== model.pages.at(-1) && list.lastIndexOf(last.text) > list.length * 0.8) {
+      open.splice(open.lastIndexOf(last), 1);
+      cut = last;
     }
   }
-  // From long to short, so that a short part does not break up a long one.
-  for (const { page, text, word } of open.sort((a, b) => b.word.length - a.word.length)) {
-    const parts = text.split(/[^\p{L}\p{N}]+/u).map(plain).filter(Boolean);
-    if (shelf.takePart(page, word) || (parts.length > 1 && parts.every(part => shelf.takeWord(page, part) || shelf.takePart(page, part)))) words.placed += 1;
+  // From long to short, so that a short part does not break up a long one. A word cut by a page
+  // break can have lost its place to the same word on another page, so the last look is wider.
+  const left = open.sort((a, b) => b.word.length - a.word.length).filter(({ page, word }) => {
+    if (shelf.takePart(page, word) || (word.length > 2 && shelf.takePart(Infinity, word))) words.placed += 1;
     else if (taken.takeWord(page, word) || taken.takePart(page, word)) words.removed += 1;
+    else return true;
+    return false;
+  });
+  for (const { page, text } of left) {
+    // Punctuation ties words together that stand apart in the book, as in "Method......4".
+    const parts = text.split(/[^\p{L}\p{N}]+/u).map(plain).filter(Boolean);
+    if (parts.length > 1 && parts.every(part => [shelf, taken].some(place => place.takeWord(page, part) || place.takePart(page, part)))) words.placed += 1;
     else words.missing.push({ page, text });
   }
   words.missing.sort((a, b) => a.page - b.page);
@@ -179,9 +224,13 @@ export function auditBook(model, book) {
   const firstPage = new Map();
   for (const page of model.pages) {
     for (const item of page.items) {
-      if (item.type !== "image") continue;
-      names.add(item.name);
-      if (!firstPage.has(item.name)) firstPage.set(item.name, page.number);
+      if (item.type === "text") continue;
+      // Patterns and masks hold pictures as well.
+      const inside = [...(item.svg || "").matchAll(/href="images\/([^"#?]+)"/g)].map(([, name]) => name);
+      for (const name of item.type === "image" ? [item.name, ...inside] : inside) {
+        names.add(name);
+        if (!firstPage.has(name)) firstPage.set(name, page.number);
+      }
     }
   }
   const images = { source: names.size, placed: 0, omitted: 0, missing: [] };

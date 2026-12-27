@@ -64,11 +64,17 @@ export function readTitleNumber(text) {
   return { parts: match[1].split("."), dotted: !!match[2], length: match[0].length };
 }
 
-export const titleLabel = /^(chapter|part|appendix|section|book|bölüm|kısım|kitap|ek|ünite|kesim|fasıl|kapitel|teil|anhang|chapitre|partie|annexe|cap[íi]tulo|ap[ée]ndice|anexo|parte|capitolo|appendice)\s+([\p{Nd}]{1,3}|[IVXLC]+|[A-Z]|one|two|three|four|five|six|seven|eight|nine|ten)\b\.?:?\s*$/iu;
-export const titleLabelFirst = /^\s*(([\p{Nd}]{1,2}|[IVXLC]+)\s*\.\s*|(birinci|ikinci|üçüncü|dördüncü|beşinci|altıncı|yedinci|sekizinci|dokuzuncu|onuncu)\s+)(bölüm|kısım|kitap|ünite|kesim)\s*:?\s*$/iu;
+// Compares without regard to case. Capital İ and I and small ı all count as i, because the usual
+// rules for case do not bring İÇİNDEKİLER and içindekiler, or KISIM and kısım, together.
+export const fold = text => text.replace(/[İIı]/g, "i").toLowerCase();
+const folded = pattern => ({ test: text => pattern.test(fold(text)), exec: text => pattern.exec(fold(text)) });
 
-export const captionStart = /^\s*(şekil|sekil|tablo|çizelge|cizelge|resim|grafik|harita|görsel|fotoğraf|figure|fig\.|table|chart|image|photo|map|listing|abbildung|abb\.|tabelle|tableau|figura|tabla)\s*[-–]?\s*((\p{Nd}+|[IVXLC]+|[A-Z])([.\-–]\p{Nd}+)*)\s*([.:)\-–—|]|\s|$)/iu;
-export const contentsTitle = /^\s*(içindekiler|içerik|içindekiler tablosu|contents|table of contents|inhalt|inhaltsverzeichnis|sommaire|table des matières|índice|contenido|indice)\s*:?\s*$/iu;
+export const titleLabel = folded(/^(chapter|part|appendix|section|book|bölüm|kisim|kitap|ek|ünite|kesim|fasil|kapitel|teil|anhang|chapitre|partie|annexe|cap[íi]tulo|ap[ée]ndice|anexo|parte|capitolo|appendice)\s+(\p{Nd}{1,3}|[ivxlc]+|[a-z]|one|two|three|four|five|six|seven|eight|nine|ten)\.?:?\s*$/u);
+export const titleLabelFirst = folded(/^\s*((\p{Nd}{1,2}|[ivxlc]+)\s*\.\s*|(birinci|ikinci|üçüncü|dördüncü|beşinci|altinci|yedinci|sekizinci|dokuzuncu|onuncu)\s+)(bölüm|kisim|kitap|ünite|kesim)\s*:?\s*$/u);
+
+export const captionStart = folded(/^\s*(şekil|sekil|tablo|çizelge|cizelge|resim|grafik|harita|görsel|fotoğraf|figure|fig\.|table|chart|image|photo|map|listing|abbildung|abb\.|tabelle|tableau|figura|tabla)\s*[-–]?\s*((\p{Nd}+|[ivxlc]+|[a-z])([.\-–]\p{Nd}+)*)\s*([.:)\-–—|]|\s|$)/u);
+export const contentsTitle = folded(/^\s*(içindekiler|içerik|içindekiler tablosu|contents|table of contents|inhalt|inhaltsverzeichnis|sommaire|table des matières|índice|contenido|indice)\s*:?\s*$/u);
+export const notesTitle = folded(/^\s*(\d+\.?\s+)?(notlar|son\s?notlar|dipnotlar|notes|endnotes|end notes|notas|anmerkungen|endnoten|note)\s*:?\s*$/u);
 
 // Dots that lead the eye to a page number.
 export const leader = /(?:\s*[.…·‧_]\s*){4,}/u;

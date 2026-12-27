@@ -2,7 +2,7 @@
 // count along with the pages. What stands there only once is content and stays.
 import { textOf } from "./segments.js";
 import { endsSentence, romanValue } from "./text.js";
-import { height, unionAll, width } from "./util.js";
+import { height, median, unionAll, width } from "./util.js";
 
 const zone = 0.17;
 const deepest = 4;
@@ -66,7 +66,7 @@ export function removeFurniture(sheets, bodySize) {
   const slots = [];
   for (const row of [...rows].sort((a, b) => a.edge.localeCompare(b.edge) || a.at - b.at)) {
     const slot = slots.at(-1);
-    const slack = row.scanned ? row.size : Math.max(1.5, row.size * 0.25);
+    const slack = row.scanned ? Math.min(row.size, bodySize) * 0.6 : Math.max(1.5, Math.min(row.size, bodySize * 1.5) * 0.25);
     if (slot && slot.edge === row.edge && row.at - slot.last <= slack && row.at - slot.first <= slack * 3) {
       slot.rows.push(row);
       slot.last = row.at;
@@ -83,6 +83,14 @@ export function removeFurniture(sheets, bodySize) {
     const keys = new Map();
     const counted = new Map();
     const note = (map, key, page) => map.set(key, [...(map.get(key) || []), page]);
+    // The title of a book often is its running head as well. It is larger, or stands apart.
+    const usual = new Map();
+    for (const row of slot.rows) usual.set(row.key, [...(usual.get(row.key) || []), row]);
+    const fitsHead = row => {
+      const alike = usual.get(row.key);
+      const [size, at] = [median(alike.map(other => other.size)), median(alike.map(other => other.at))];
+      return row.size < size * 1.25 && Math.abs(row.at - at) < Math.max(3, size * 1.2);
+    };
     const offsetOf = (row, { value, roman }) => `${roman}${value - row.page}`;
     for (const row of slot.rows) {
       row.slot = slot;
@@ -94,7 +102,8 @@ export function removeFurniture(sheets, bodySize) {
       const wordy = row.text.length > 110;
       const bare = /^\W*([ivxlc]+|\d+)\W*$/i.test(row.text);
       row.numbered = !wordy && (!large || bare) && row.numbers.some(number => steady(counted.get(offsetOf(row, number))));
-      row.repeated = /\p{L}{2}|\p{L}#|#\p{L}/u.test(row.key) && !wordy && steady(keys.get(row.key)) && (!large || keys.get(row.key).length >= total * 0.5);
+      row.repeated = /\p{L}{2}|\p{L}#|#\p{L}/u.test(row.key) && !wordy && steady(keys.get(row.key)) && fitsHead(row) && (!large || keys.get(row.key).length >= Math.max(3, total * 0.5));
+      row.often = keys.get(row.key).length >= 5;
       row.sure = row.numbered || row.repeated;
     }
     // Where most lines differ from page to page, the text begins.
@@ -108,6 +117,14 @@ export function removeFurniture(sheets, bodySize) {
   }
   for (const list of byPage.values()) {
     list.sort((a, b) => a.depth - b.depth);
+    // Heads stand apart from the text. Forms repeat whole lines at one height, and those stay.
+    let head = 0;
+    list.forEach((row, index) => {
+      if (row.gap > row.size * 1.75 && list.slice(0, index + 1).every(other => other.sure)) head = index + 1;
+    });
+    list.forEach((row, index) => {
+      if (row.sure && !row.numbered && index >= head && !(index === 0 && row.often)) row.sure = false;
+    });
     let outer = true;
     for (const row of list) {
       const sure = row.slot.rows.filter(other => other.sure && other.page !== row.page);
@@ -121,7 +138,7 @@ export function removeFurniture(sheets, bodySize) {
         continue;
       }
       const onlyNumber = /^[^\p{L}]*$/u.test(row.text) || /^\W*[ivxlc]+\W*$/i.test(row.text);
-      removed.push({ page: row.page, text: row.text, key: row.key, number: onlyNumber, box: row.box, edge: row.edge });
+      removed.push({ page: row.page, text: row.text, key: row.key, number: onlyNumber, numbered: row.numbered || onlyNumber, box: row.box, edge: row.edge });
       for (const segment of row.segments) segment.used = "furniture";
     }
   }
@@ -154,17 +171,15 @@ export function removeRepeatedFigures(sheets) {
   }
 }
 
+// heads: the texts, once each. pageNumbers: on how many pages a page number was taken out.
 export function summarizeRemoved(removed) {
   const heads = new Map();
-  let pageNumbers = 0;
-  for (const { page, text, key, number } of removed) {
-    if (number) {
-      pageNumbers += 1;
-      continue;
-    }
-    if (/#/.test(key)) pageNumbers += 1;
+  const numbered = new Set();
+  for (const { page, text, key, number, numbered: counts, contents } of removed) {
+    if (counts) numbered.add(page);
+    if (number || contents) continue;
     if (!heads.has(key)) heads.set(key, { text: text.replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, ""), pages: [] });
     heads.get(key).pages.push(page);
   }
-  return { heads: [...heads.values()], pageNumbers, items: removed.map(({ page, text }) => ({ page, text })) };
+  return { heads: [...heads.values()], pageNumbers: numbered.size, items: removed.map(({ page, text }) => ({ page, text })) };
 }

@@ -17,6 +17,8 @@
     "udf:metrics": "node tools/udf/metrics.mjs",
     "udf:rows": "node tools/udf/alignment.mjs",
     "udf:compare": "node tools/udf/compare.mjs",
+    "epub:corpus": "python3 -I tools/epub/corpus.py",
+    "epub:bench": "python3 -I tools/epub/bench.py",
     "bridge:build": "node bridge/build.mjs"
   },
   "dependencies": {

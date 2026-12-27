@@ -20,42 +20,91 @@ export function readEntry(line) {
   return { text: match[1].replace(new RegExp(`${dots.source}\\s*$`, "u"), "").trimEnd(), number: match[2], value, roman: !/\d/.test(match[2]), dotted };
 }
 
-// Marks leaves whose lines are entries: leaf.entries = "contents" or "index".
+// Contents without dots look like a table with numbers. They start below their title and go on
+// over the next pages as long as the lines end in rising numbers.
+export function markContentsPages(sheets, rowsOf) {
+  let open = false;
+  let last = 0;
+  for (const sheet of sheets) {
+    const free = sheet.segments.filter(segment => !segment.used);
+    const titled = free.some(segment => contentsTitle.test(textOf(segment)));
+    const rows = rowsOf(free);
+    const values = rows.filter(row => row.segments.length > 1 && /^\d{1,4}$/.test(textOf(row.segments.at(-1)))).map(row => Number(textOf(row.segments.at(-1))));
+    const rising = values.filter((value, index) => value >= (index ? values[index - 1] : titled ? 0 : last)).length;
+    open = (titled || open) && values.length > 1 && values.length >= rows.length * 0.4 && rising >= values.length * 0.85;
+    sheet.contents = open;
+    last = values.at(-1) || 0;
+  }
+}
+
+// Finds the lines of a leaf that are entries: { from, to } or null.
+function findRun(leaf, entries, title, open) {
+  const isNumbered = index => entries[index].number !== null;
+  const first = title >= 0 ? title + 1 : entries.findIndex((_, index) => isNumbered(index));
+  if (first < 0) return null;
+  let last = -1;
+  let count = 0;
+  let dotted = 0;
+  for (let index = first; index < entries.length; index += 1) {
+    if (isNumbered(index)) {
+      count += 1;
+      if (entries[index].dotted) dotted += 1;
+      last = index;
+    } else if (index - Math.max(last, first - 1) > 3) break;
+  }
+  if (last < 0) return null;
+  const share = count / (last - first + 1);
+  const enough = open ? share >= 0.5 : (count >= 4 || (count >= 2 && dotted === count)) && share >= 0.6;
+  if (!enough) return null;
+  // The entry above the first number can be a heading of the list without a page.
+  const from = title < 0 && first > 0 && first <= 2 && open ? 0 : first;
+  return { from, to: last + 1 };
+}
+
+// Cuts the entries out as leaves of their own: leaf.entries = "contents" or "index".
 export function findEntries(leaves) {
+  const result = [];
   let titleSeen = null;
   let previous = null;
   for (const leaf of leaves) {
-    const lines = leaf.lines;
+    const { lines } = leaf;
     const title = lines.findIndex(line => contentsTitle.test(textOf(line)));
     if (title >= 0) titleSeen = leaf.page;
-    if (!lines.length) continue;
     const entries = lines.map(readEntry);
-    const numbered = entries.filter(entry => entry.number !== null);
-    const rest = lines.length - Math.max(0, title) - (title >= 0 ? 1 : 0);
-    const enough = numbered.length >= 4 && numbered.length >= rest * 0.5 || (titleSeen === leaf.page || previous?.entries === "contents" && leaf.page - previous.page <= 1) && numbered.length >= 1 && numbered.length >= rest * 0.5;
-    if (!enough) {
-      if (leaf.lines.length > 5) previous = null;
+    const goesOn = titleSeen === leaf.page || (previous?.entries === "contents" && leaf.page - previous.page <= 1);
+    const run = lines.length ? findRun(leaf, entries, title, goesOn) : null;
+    if (!run) {
+      if (lines.length > 5) previous = null;
+      result.push(leaf);
       continue;
     }
+    const numbered = entries.slice(run.from, run.to).filter(entry => entry.number !== null);
     const values = numbered.filter(entry => !entry.roman).map(entry => entry.value);
     const rising = values.slice(1).filter((value, index) => value >= values[index]).length;
-    const ordered = values.length < 2 || rising >= (values.length - 1) * 0.85;
-    leaf.entries = ordered ? "contents" : "index";
-    leaf.entriesFrom = title >= 0 ? title + 1 : lines.findIndex((_, index) => entries[index].number !== null || (entries[index + 1]?.number ?? null) !== null);
-    if (leaf.entriesFrom < 0) leaf.entriesFrom = 0;
-    leaf.entryRows = entries;
-    previous = leaf;
+    const kind = values.length < 2 || rising >= (values.length - 1) * 0.85 ? "contents" : "index";
+    const top = lines[run.from].box[1];
+    const bottom = lines[run.to] ? lines[run.to - 1].box[3] : Infinity;
+    const part = (from, to, y0, y1, extra) => {
+      const own = { ...leaf, lines: lines.slice(from, to), figures: leaf.figures.filter(({ box }) => box[1] >= y0 && box[1] < y1), ...extra };
+      for (const line of own.lines) line.leaf = own;
+      if (own.lines.length || own.figures.length) result.push(own);
+      return own;
+    };
+    part(0, run.from, -Infinity, top, {});
+    previous = part(run.from, run.to, top, bottom, { entries: kind, entryRows: entries.slice(run.from, run.to) });
+    part(run.to, lines.length, bottom, Infinity, {});
   }
+  return result;
 }
 
 // The entries of a leaf as { lines, text, number, depth }. An entry over two lines becomes one.
 export function readEntries(leaf) {
   const rows = [];
-  const lines = leaf.lines.slice(leaf.entriesFrom);
+  const { lines } = leaf;
   const lefts = clusterValues(lines.map(line => line.box[0]), leaf.lines[0].size * 0.5);
   let open = null;
   lines.forEach((line, offset) => {
-    const entry = leaf.entryRows[leaf.entriesFrom + offset];
+    const entry = leaf.entryRows[offset];
     const next = lines[offset + 1];
     const depth = lefts.reduce((best, value, index) => Math.abs(value - line.box[0]) < Math.abs(lefts[best] - line.box[0]) ? index : best, 0);
     if (open) {
@@ -70,5 +119,3 @@ export function readEntries(leaf) {
   });
   return rows;
 }
-
-export { dots as leaderDots };

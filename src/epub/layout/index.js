@@ -1,22 +1,22 @@
 // Turns the pages of a PDF into the text of a book: finds columns, paragraphs, headings, lists,
 // tables, notes and drawings. Input and result are described in the comments of buildBook.
 import { auditBook } from "../audit.js";
-import { findEntries, readEntries } from "./contents.js";
+import { findEntries, markContentsPages, readEntries } from "./contents.js";
 import { claimCaptions, figureBlock, findFormulas, findMathFonts } from "./figures.js";
 import { removeFurniture, removeRepeatedFigures, summarizeRemoved } from "./furniture.js";
 import { sortGraphics } from "./graphics.js";
 import { findHeadings } from "./headings.js";
 import { buildLists } from "./lists.js";
 import { attachBullets, codeLines, findCode, findMarkers, findNoteMarks } from "./markers.js";
-import { collectNotes, linkNotes } from "./notes.js";
+import { collectNotes, linkEndnotes, linkNotes } from "./notes.js";
 import { jumps, readingOrder } from "./order.js";
 import { continues, cutParagraphs, isCentered, measureBook, measureLeading, measureLimits } from "./paragraphs.js";
 import { collectWords, makeRuns, runsText, withoutBold } from "./runs.js";
 import { buildLines, describe, textOf } from "./segments.js";
 import { prepareSheet, readTags, slantedSegments } from "./sheet.js";
-import { joinTables, tableFromFrame, tableFromGrid, tablesFromAlignment, tablesFromRules } from "./tables.js";
+import { joinTables, rowsOf, tableFromFrame, tableFromGrid, tablesFromAlignment, tablesFromRules } from "./tables.js";
 import { letters, ornament } from "./text.js";
-import { centerY, holds, overlapX, Tally, union, unionAll } from "./util.js";
+import { centerY, holds, overlapX, overlapY, Tally, union, unionAll } from "./util.js";
 
 const stopWords = {
   tr: ["ve", "bir", "bu", "için", "ile", "olarak", "olan", "da", "de", "daha", "çok", "gibi"],
@@ -87,6 +87,7 @@ function sortPage(sheet, book, fonts) {
   sheet.slantedLeft = slanted.filter(segment => !segment.used);
   sheet.tables = [];
   sheet.drawings = [];
+  if (sorted.unclear) sheet.uncertain.push({ page: page.number, kind: "table", detail: "lines without clear cells" });
   sheet.bands = [];
   for (const found of sorted.grids) {
     // One painted row is a stripe in a table whose other rows are not painted.
@@ -241,7 +242,8 @@ function placeFigures(leaf, blocks, nodes) {
   const own = blocks.map(block => ({ kind: "text", block, top: block.lines[0].box[1], leaf }));
   for (const figure of [...leaf.figures].sort((a, b) => a.box[1] - b.box[1])) {
     const node = { kind: figure.type === "table" ? "table" : "figure", figure, top: figure.box[1], leaf };
-    const size = leaf.book.size;
+    const { size } = leaf.book;
+    node.beside = leaf.lines.some(line => overlapY(line.box, figure.box) > line.size * 0.5 && overlapX(line.box, figure.box) <= 0);
     let at = own.length;
     while (at > 0 && own[at - 1].top > node.top - (own[at - 1].kind === "text" ? size * 0.4 : 0)) at -= 1;
     own.splice(at, 0, node);
@@ -274,8 +276,9 @@ export function buildBook(model) {
       if (text) removed.push({ page: sheet.page.number, text, key: letters(text), number: false });
     }
   }
+  markContentsPages(sheets, rowsOf);
   for (const sheet of sheets) finishPage(sheet, book);
-  const leaves = sheets.flatMap(sheet => makeLeaves(sheet, book));
+  let leaves = sheets.flatMap(sheet => makeLeaves(sheet, book));
 
   book.leading = measureLeading(leaves);
   Object.assign(book, measureBook(leaves, book.size));
@@ -287,7 +290,7 @@ export function buildBook(model) {
     leaf.sheet.bullets = left;
     measureLimits(leaf, leaf.sheet.figures.map(figure => figure.box), book);
   }
-  findEntries(leaves);
+  leaves = findEntries(leaves);
   for (const leaf of leaves) {
     if (leaf.entries) continue;
     findCode(leaf, book);
@@ -300,9 +303,8 @@ export function buildBook(model) {
   let nodes = [];
   for (const leaf of leaves) {
     const own = [];
-    const entryLines = leaf.entries ? new Set(leaf.lines.slice(leaf.entriesFrom)) : null;
     const entries = leaf.entries ? readEntries(leaf) : [];
-    if (entryLines) leaf.lines = leaf.lines.slice(0, leaf.entriesFrom);
+    if (leaf.entries) leaf.lines = [];
     markStops(leaf);
     placeFigures(leaf, cutParagraphs(leaf, book), own);
     if (entries.length) own.push({ kind: "entries", entries, mode: leaf.entries, leaf });
@@ -328,7 +330,22 @@ export function buildBook(model) {
   })].sort((a, b) => a.at - b.at);
 
   nodes = joinNodes(nodes, book, removed);
+  placeSlanted(sheets, nodes, book);
   return assemble({ model, sheets, nodes, book, removed, uncertain });
+}
+
+// Text at an angle that belongs to no drawing follows the page it stands on.
+function placeSlanted(sheets, nodes, book) {
+  for (const sheet of sheets) {
+    const page = sheet.page.number;
+    for (const segment of sheet.slantedLeft) {
+      const line = { ...segment, base: segment.box[3], page, segments: [segment], start: segment.box[0], limit: segment.box[2], slanted: true };
+      const leaf = { page, lines: [line], figures: [], sheet, book, x0: segment.box[0], x1: segment.box[2], aside: true };
+      line.leaf = leaf;
+      const at = nodes.findLastIndex(node => node.leaf.page <= page);
+      nodes.splice(at + 1, 0, { kind: "text", leaf, block: { lines: [line], leaf, page } });
+    }
+  }
 }
 
 // A figure across the column between two lines ends the paragraph there; it may go on below.
@@ -517,6 +534,7 @@ function assemble({ model, sheets, nodes, book, removed, uncertain }) {
       const caption = captionRuns({ ...figure, sheetPage: sheet.page.number });
       const block = figureBlock(figure, sheet, columnWidth(leaf), caption);
       if (block.type === "drawing") drawings += 1;
+      if (node.beside) block.beside = true;
       out.push(block);
     } else if (node.kind === "entries") out.push({ type: "entries", node, page: leaf.page });
   }
@@ -524,6 +542,7 @@ function assemble({ model, sheets, nodes, book, removed, uncertain }) {
   const target = findTargets(headings);
   const blocks = buildLists(out).flatMap(block => block.type === "entries" ? entryList(block, headings, target, book, removed) : [block]);
   linkNotes(blocks, notes);
+  linkEndnotes(blocks);
   finishRuns(blocks, target);
   for (const sheet of sheets) {
     for (const entry of sheet.uncertain) uncertain.push(entry);
@@ -547,7 +566,8 @@ const titleFrom = (headings, model) => headings.length && headings[0].page <= 2 
 
 function alignment(block) {
   const { lines } = block;
-  if (lines.every(line => isCentered(line, line.leaf))) return "center";
+  const narrow = lines.length > 2 || lines.some(line => line.box[2] - line.box[0] < (line.leaf.x1 - line.leaf.x0) * 0.8);
+  if (narrow && lines.every(line => isCentered(line, line.leaf))) return "center";
   const right = lines.every(line => {
     const { leaf } = line;
     return line.limit - line.box[2] < line.size * 0.4 && line.box[0] - line.start > (leaf.x1 - leaf.x0) * 0.35;

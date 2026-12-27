@@ -42,7 +42,8 @@ a quarter of the text that viewers show, so poppler alone would excuse that loss
   and distance, first line full) or beyond doubt do not (sentence end, extra gap or indent, capital). Checked
   against the HTML of ten documents the rule was right for all but about 15 of 9,000 pairs.
 - **Headings:** by text, without number, accents and spacing, against the HTML headings, or the bookmarks where the truth
-  covers only sample pages. Contents titles and the lines of the title page count neither way. `level` compares the step
+  covers only sample pages. Contents titles, the lines of the title page and
+  headings in parts that the HTML does not have count neither way. `level` compares the step
   (deeper, same, higher) between neighbouring headings.
 - **Heads left:** each printed page head and foot is looked for near the text of its page among the output words that
   no body word claims, alone or glued into a paragraph. The bands on the page were set by hand.

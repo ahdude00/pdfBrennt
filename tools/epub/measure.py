@@ -38,12 +38,15 @@ def keep_printed(units, readings):
     """Drop blocks of the HTML that the PDF does not contain (other versions, web-only parts). One of the two
     readings of the PDF is enough to keep a block."""
     words, ranges = spans(units)
-    kept = set()
+    kept = []
     for reading in readings:
         out = align(words, reading, ranges)
-        kept.update(index for index, (start, end) in enumerate(ranges)
-                    if sum(1 for value in out[start:end] if value >= 0) >= 0.5 * (end - start))
-    return [unit for index, unit in enumerate(units) if index in kept]
+        kept.append({index for index, (start, end) in enumerate(ranges)
+                     if sum(1 for value in out[start:end] if value >= 0) >= 0.5 * (end - start)})
+    first, second = kept
+    # Blocks only the second reader saw are remembered: poppler's lines cannot vouch for them.
+    return ([unit for index, unit in enumerate(units) if index in first | second],
+            {id(units[index]) for index in second - first})
 
 
 # ---------------------------------------------------------------- words
@@ -208,12 +211,16 @@ def same_heading(a, b):
     return difflib.SequenceMatcher(None, a[1], b[1], autojunk=False).ratio() >= 0.9
 
 
-def headings(truth, output, first_page):
-    """truth: [(text, level)]. Contents and index titles and the lines of the title page are neither right nor wrong."""
+def headings(truth, output, first_page, judged=None, repeated=frozenset()):
+    """truth: [(text, level)]. Contents and index titles and the lines of the title page are neither right nor wrong.
+    Where the PDF has parts the HTML does not have, nobody knows its headings: `judged` holds the output blocks that share
+    words with the truth. A block outside of it is only wrong when it repeats a known heading, a running head or a line
+    of the printed contents (`repeated`)."""
     contents = {heading_forms(title)[0] for title in CONTENT_TITLES}
     truth = [(text, level) for text, level in truth if heading_forms(text)[0] not in contents]
     wanted = [(heading_forms(text), level) for text, level in truth]
     found = [(heading_forms(unit.text), unit.level) for unit in output if unit.kind == "h"]
+    unknown = [judged is not None and index not in judged for index, unit in enumerate(output) if unit.kind == "h"]
     exact = collections.defaultdict(list)
     for index, (form, _) in enumerate(wanted):
         for text in set(form):
@@ -240,7 +247,7 @@ def headings(truth, output, first_page):
     wrong = 0
     for at in unmatched:
         plain, bare = found[at][0]
-        if not bare or plain in contents or (plain in first_page and plain not in known and len(plain) > 3):
+        if not bare or plain in contents or (unknown[at] and plain not in known and bare not in known and plain not in repeated) or (plain in first_page and plain not in known and len(plain) > 3):
             neutral += 1
         else:
             wrong += 1
@@ -248,7 +255,7 @@ def headings(truth, output, first_page):
     samples = {"wrong": [texts[at][:70] for at in unmatched][:40],
                "missed": [text[:70] for index, (text, _) in enumerate(truth) if index not in taken][:40]}
     recall = share(len(matched), len(wanted))
-    precision = share(len(matched), len(matched) + wrong) if found else 0.0
+    precision = share(len(matched), len(matched) + wrong) or 0.0
     chain = sorted(matched)
     sign = lambda a, b: (a > b) - (a < b)
     steps = [(sign(wanted[i][1], wanted[k][1]), sign(found[j][1], found[m][1])) for (i, j), (k, m) in zip(chain, chain[1:])]
@@ -294,7 +301,7 @@ def release_contents(lines, places, contents, out, output_words, body_pages):
     return out
 
 
-def running_heads(lines, out, output_words, body_pages):
+def running_heads(lines, out, output_words, body_pages, known=()):
     """Looks for each printed head and foot, one page at a time, among the output words that no body word claimed,
     near the words of that page. It does not matter whether the head stands alone or is glued into a paragraph."""
     used = [False] * len(output_words)
@@ -303,6 +310,8 @@ def running_heads(lines, out, output_words, body_pages):
         if value >= 0:
             used[value] = True
             page_at[value] = body_pages[at]
+    for value in known:         # words of the text that poppler did not see
+        used[value] = True
     before, last = [], 0
     for at in range(len(output_words)):
         last = page_at[at] or last
@@ -327,6 +336,28 @@ def running_heads(lines, out, output_words, body_pages):
     for at, word in enumerate(output_words):
         if not used[at] or weak[at]:
             free[word].append(at)
+    def near(at, page):
+        return before[at] - 1 <= page <= after[at] + 1
+
+    def joined_match(line):
+        """The same head with other spaces in it: small capitals come out as "C HAPTER" or "CHAPTER"."""
+        whole = "".join(line.tokens)
+        if len(whole) < 4:
+            return None
+        for word, places in free.items():
+            if not whole.startswith(word):
+                continue
+            for at in places:
+                if taken[at] or not near(at, line.page):
+                    continue
+                text, end = "", at
+                while end < len(output_words) and len(text) < len(whole) and not taken[end] and (not used[end] or weak[end]):
+                    text += output_words[end]
+                    end += 1
+                if text == whole and any(not used[other] for other in range(at, end)):
+                    return list(range(at, end))
+        return None
+
     total = left = 0
     samples = []
     # Long heads first: a page number must not be taken from inside a longer head.
@@ -353,6 +384,8 @@ def running_heads(lines, out, output_words, body_pages):
                     break
             if spot:
                 break
+        if not spot:
+            spot = joined_match(line)
         if spot:
             left += 1
             for at in spot:
@@ -451,7 +484,7 @@ class Document:
         printed = collections.Counter(word for line in lines for word in line.tokens)
         for word, count in collections.Counter(second).items():
             printed[word] = max(printed[word], count)
-        self.units = keep_printed(html.units, [self.body, second]) if html else None
+        self.units, self.unseen = keep_printed(html.units, [self.body, second]) if html else (None, set())
         # Poppler now and then puts a space inside a word; the HTML spelling of the same word is right too.
         for word, count in collections.Counter(word for unit in self.units or () for word in unit.tokens).items():
             printed[word] = max(printed[word], count)
@@ -460,6 +493,8 @@ class Document:
         self.html_images = len(html.images) if html else None
         self.pairs = rule_pairs(lines)
         self.contents = contents_lines(lines)
+        self.repeated = {heading_forms(re.sub(r"[\s.…]*\d*$", "", line.text))[0]
+                         for line in lines if line.head or id(line) in self.contents}
         self.first_page = "".join(heading_forms(line.text)[0] for line in lines if line.page <= info.get("titlePages", 1))
         if "headings" in info:
             self.headings, self.heading_source = [(text, level) for level, text in info["headings"]], "by hand"
@@ -467,6 +502,13 @@ class Document:
             self.headings, self.heading_source = [(unit.text, unit.level) for unit in self.units if unit.kind == "h"], "html"
         else:
             self.headings, self.heading_source = bookmarks, "bookmarks"
+
+    def touched(self, output, to_truth):
+        """The output blocks that share words with the HTML, when the HTML is what the headings are judged by."""
+        if self.heading_source != "html":
+            return None
+        owner = [index for index, unit in enumerate(output) for _ in unit.tokens]
+        return {owner[value] for value in to_truth if value >= 0}
 
     def measure(self, epub):
         output = epub.units
@@ -476,10 +518,12 @@ class Document:
         if self.units is not None:
             truth_words, ranges = spans(self.units)
             to_truth = align(truth_words, words, ranges)
+            known = [value for unit, (start, end) in zip(self.units, ranges) if id(unit) in self.unseen
+                     for value in to_truth[start:end] if value >= 0]
             same = bag(truth_words, words)
             order = order_share(to_truth)
         else:
-            truth_words, to_truth = self.body, to_body
+            truth_words, to_truth, known = self.body, to_body, ()
             same = bag(truth_words, words)
             order = order_share(to_body)
         result = {
@@ -488,8 +532,8 @@ class Document:
                       "precision": share(bag(self.printed, words), len(words)),
                       "pdfRecall": share(bag(self.body, words), len(self.body)), "order": order},
             "rule": rule_score(self.pairs, self.places, output, to_body),
-            "headings": headings(self.headings, output, self.first_page),
-            "heads": running_heads(self.lines, to_body, words, self.body_pages),
+            "headings": headings(self.headings, output, self.first_page, self.touched(output, to_truth), self.repeated),
+            "heads": running_heads(self.lines, to_body, words, self.body_pages, known),
             "lines": lost_lines(self.lines, self.places, self.contents, to_body),
             "pictures": {"printed": self.images["painted"], "different": self.images["different"], "html": self.html_images,
                          "shown": len(epub.images), "files": len(set(epub.images)), "drawings": epub.drawings},

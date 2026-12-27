@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Does bench.py measure what it says? Builds a perfect EPUB from the HTML truth of a document and copies of it with a
-known number of faults, and compares the scores with those numbers.
+known number of faults, and compares the scores with those numbers. Running heads are counted to within one in twenty:
+some words of a head can be mistaken for words the EPUB lost. Paragraphs of the title page turned into headings do
+not count as wrong, and a term may share a line with its explanation, which explains the other margins.
 
     python3 -I tools/epub/selftest.py SET_DIR DOCUMENT_ID
 """
@@ -74,7 +76,8 @@ def main():
             print("       expected", {key: value[1:] for key, value in wrong.items()})
         return seen
 
-    base = score("perfect", perfect, {"recall": (0.999, 1), "parF1": (0.985, 1), "headF1": (0.97, 1), "headsLeft": (0, 0)})
+    base = score("perfect", perfect, {"recall": (0.999, 1), "parF1": (0.985, 1), "headF1": (0.97, 1),
+                                              "headsLeft": (0, 1)})
 
     prose = [at for at, (tag, content) in enumerate(perfect) if tag in ("p", "li") and len(content.split()) >= 16]
     count = max(3, len(prose) // 8)
@@ -104,14 +107,14 @@ def main():
 
     score("every word its own paragraph", [["p", word] for tag, content in perfect if tag != "table" for word in content.split()],
           {"parF1": (0, 0.25)})
-    score("everything one paragraph", [["p", " ".join(content for tag, content in perfect if tag != "table")]], {"parF1": (0, 0.05)})
+    score("everything one paragraph", [["p", " ".join(content for tag, content in perfect if tag != "table")]], {"parF1": (0, 0.15)})
 
     heads = [at for at, (tag, _) in enumerate(perfect) if tag[0] == "h"]
     demoted = set(chance.sample(heads, len(heads) // 5))
     promoted = set(chance.sample(prose, count))
     damaged = [["p" if at in demoted else "h3" if at in promoted else tag, content] for at, (tag, content) in enumerate(perfect)]
     score(f"{len(demoted)} headings lost, {count} invented", damaged,
-          {"right": near(base["right"] - len(demoted), 1), "wrong": near(base["wrong"] + count, 1)})
+          {"right": near(base["right"] - len(demoted), 1), "wrong": near(base["wrong"] + count, 3)})
 
     damaged = [block for at, block in enumerate(perfect) if at not in picked]
     score(f"{count} paragraphs missing", damaged, {"lost": near(base["lost"] + count, max(1, count // 10)), "linesLost": (base["linesLost"] + count, 10 ** 6)})
@@ -163,7 +166,7 @@ def main():
                     text = " ".join(parts[:at] + [head] + parts[at:])
             damaged.append([tag, text])
         score(f"{inserted} heads and feet put back, half of them glued into paragraphs", damaged,
-              {"headsLeft": near(inserted, max(2, inserted // 25)), "splits": near(base["splits"], max(2, len(truth.units) // 100))})
+              {"headsLeft": near(inserted, max(2, inserted // 20)), "splits": near(base["splits"], max(2, len(truth.units) // 100))})
 
     print("\nall as expected" if not failures else f"\nNOT as expected: {failures}")
     sys.exit(bool(failures))

@@ -1,6 +1,6 @@
 // Captions of pictures and tables, formulas that text cannot show, and the blocks made from them.
 import { describe, lineText, textOf } from "./segments.js";
-import { captionStart, startsLower } from "./text.js";
+import { captionStart, fold, startsLower } from "./text.js";
 import { centerX, height, holds, near, overlapX, overlapY, unionAll, width } from "./util.js";
 
 // "Table 3 shows …" opens a sentence, "Table 3. Results" or "Table 3 Results" a caption.
@@ -14,7 +14,7 @@ export function opensCaption(part) {
   return !startsLower(rest) || describe(part).italic || (part.items[0].bold && !describe(part).bold);
 }
 
-const isTableWord = text => /^\s*(tablo|çizelge|cizelge|table|tabelle|tableau|tabla)/i.test(text);
+const isTableWord = text => /^\s*(tablo|çizelge|cizelge|table|tabelle|tableau|tabla)/.test(fold(text));
 
 // Gives every picture, drawing and table the caption beside it and takes that out of the text.
 export function claimCaptions(figures, segments, size) {

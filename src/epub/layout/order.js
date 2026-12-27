@@ -77,7 +77,7 @@ function findStrip(parts, size) {
         if (kind) {
           const tall = Math.min(bottom(left), bottom(right)) - Math.max(top(left), top(right));
           const score = tall * (kind === "columns" ? 1 : 0.6);
-          if (!best || score > best.score * 1.05) best = { score, kind, left, right, from, to: start, edge };
+          if (!best || score > best.score * 1.05) best = { score, kind, left, right, from, to: start, walled: start <= region[3] };
         }
       }
       from = Math.max(from, end);
@@ -101,7 +101,7 @@ function findCut(strip, size) {
     const gapAbove = above.length ? part.box[1] - bottom(above) : Infinity;
     if (!looksLikeHeading(part, size)) {
       // Text that goes on under both columns after a clear gap.
-      if (above.length > 2 && gapAbove > pitch * 0.8 && part.box[1] > rightBottom && Math.abs(bottom(above) - rightBottom) < pitch * 1.5) return part.box[1];
+      if (strip.walled && above.length > 2 && gapAbove > pitch * 0.8 && part.box[1] > rightBottom && Math.abs(bottom(above) - rightBottom) < pitch * 1.5) return part.box[1];
       continue;
     }
     const clear = !within(right, part.box[1] - size * 0.3, part.box[3] + size * 0.2).length;
@@ -109,6 +109,8 @@ function findCut(strip, size) {
     if (part.box[3] <= rightTop) return index === 0 && sorted[1] ? { above: part } : part.box[1];
     if (gapAbove < size * 0.5) continue;
     const before = right.filter(other => other.box[3] <= part.box[1] + 1);
+    // With nothing beside or below it over the full width, the heading belongs to its column.
+    if (!strip.walled && before.length === right.length) continue;
     if (before.length && Math.abs(bottom(above.length ? above : [part]) - bottom(before)) < pitch * 1.6) return part.box[1];
   }
   return null;

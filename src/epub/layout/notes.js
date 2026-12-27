@@ -1,7 +1,7 @@
 // Notes at the foot of the page and the raised numbers that lead to them.
 import { makeRuns } from "./runs.js";
 import { textOf } from "./segments.js";
-import { endsSentence, startsLower } from "./text.js";
+import { endsSentence, notesTitle, startsLower } from "./text.js";
 
 const plainSign = text => text.replace(/[\s[\]().,]/g, "");
 
@@ -94,3 +94,31 @@ fitting.find(item => item.weak && !item.exponent && item.page === note.page);
   }
 }
 
+
+// A numbered list below a title such as "Notes" at the end of a chapter or of the book.
+export function linkEndnotes(blocks) {
+  let from = 0;
+  for (let index = 0; index < blocks.length; index += 1) {
+    const [title, list] = [blocks[index], blocks[index + 1]];
+    if (title.type !== "heading" || list?.type !== "list" || !list.ordered || !notesTitle.test(title.runs.map(run => run.text).join(""))) continue;
+    const open = new Map();
+    eachRuns(blocks.slice(from, index), runs => {
+      for (const run of runs) if (run.sup && !run.note && /^\s*\d{1,3}\s*$/.test(run.text) && !open.has(Number(run.text))) open.set(Number(run.text), run);
+    });
+    const start = list.start || 1;
+    const found = list.items.filter((_, at) => open.has(start + at));
+    if (found.length < 2 || found.length < list.items.length * 0.6 || list.items.some(item => item.children)) continue;
+    const notes = list.items.map((item, at) => {
+      const note = { type: "note", id: `e${index}-${start + at}`, marker: String(start + at), runs: item.runs, page: list.page };
+      const run = open.get(start + at);
+      if (run) {
+        run.note = note.id;
+        delete run.link;
+      }
+      return note;
+    });
+    blocks.splice(index + 1, 1, ...notes);
+    index += notes.length;
+    from = index + 1;
+  }
+}

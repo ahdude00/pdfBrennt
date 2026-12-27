@@ -23,12 +23,6 @@ export function median(values) {
   return sorted[sorted.length >> 1];
 }
 
-export function quantile(values, share) {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
-}
-
 // Counts with a weight and tells which key weighs most.
 export class Tally extends Map {
   add(key, weight = 1) {

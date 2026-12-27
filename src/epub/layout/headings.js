@@ -7,7 +7,9 @@ import { Tally, width } from "./util.js";
 const blockText = block => block.lines.map(textOf).join(" ");
 const styleKey = block => {
   const { bold, italic, font } = block.style;
-  return [Math.round(block.size * 2) / 2, bold ? "b" : "", italic ? "i" : "", font].join("|");
+  // Sizes in scans vary, so there they are put into wide steps.
+  const step = block.leaf.scanned ? Math.round(Math.log(block.size / block.leaf.book.size) / 0.15) : Math.round(block.size * 2) / 2;
+  return [step, bold ? "b" : "", italic ? "i" : "", font].join("|");
 };
 
 function prepare(block) {
@@ -17,7 +19,7 @@ function prepare(block) {
   block.style = { bold: styles.every(style => style.bold), italic: styles.every(style => style.italic), mono: Math.min(...styles.map(style => style.mono)), font: styles[0].font, color: styles[0].color };
 }
 
-const withoutNumber = text => letters(text.trim().replace(/^((chapter|part|appendix|section|bölüm|kısım|ek)\s+)?([\p{Nd}]{1,3}|[A-Z]|[IVXLC]+)?(\.[\p{Nd}]{1,3})*[.):]*\s+/iu, ""));
+const withoutNumber = text => letters(text.trim().replace(/^((chapter|part|appendix|section|bölüm|k[ıi]s[ıi]m|ek)\s+)?([\p{Nd}]{1,3}|[A-Z]|[IVXLC]+)?(\.[\p{Nd}]{1,3})*[.):]*\s+/iu, ""));
 
 // Finds the bookmarks in the text. A bookmark gives the surest answer.
 function matchOutline(blocks, outline, stops) {
@@ -159,8 +161,6 @@ function weigh(blocks, index, book) {
   return 0;
 }
 
-const standsOut = block => width(block.lines[0].box) > 0;
-
 // Gives heading levels to the blocks. Returns the new list of blocks.
 export function findHeadings(blocks, model, book) {
   blocks.forEach(prepare);
@@ -209,7 +209,9 @@ export function findHeadings(blocks, model, book) {
     if (running > 1 || own.length < 3 || own.some(block => block.sure) || own.some(block => block.entry)) continue;
     const largest = Math.max(...own.map(block => block.size));
     if (model.pages.length < 4) continue;
-    for (const block of own) if (block.size < largest * 0.97 && block.weight) block.weight = 0;
+    // A type that heads later pages too is no part of the title page.
+    const later = block => list.some(other => other.page > page && !firstPages.has(other.page) && other.weight && styleKey(other) === styleKey(block));
+    for (const block of own) if (block.size < largest * 0.97 && block.weight && !later(block)) block.weight = 0;
   }
 
   for (const block of list) {
@@ -217,12 +219,12 @@ export function findHeadings(blocks, model, book) {
     const style = styles.get(styleKey(block));
     const ratio = block.size / book.size;
     // A type that makes up much of the text is no heading type.
-    if (!block.role && ratio < 1.3 && style.length > total * 0.15 && style.all > 6) block.weight = 0;
-    else if (known && !block.role) {
+    if (!block.role && block.weight !== 2.5 && ratio < 1.3 && style.length > total * 0.15 && style.all > 6) block.weight = 0;
+    else if (known && !block.role && block.weight !== 2.5) {
       const trusted = style.sure >= 2 && style.sure >= (style.sure + style.open) * 0.5;
       if (!trusted && (ratio < 1.15 || style.sure === 0 && ratio < 1.3 && !contentsTitle.test(block.text))) block.weight = 0;
     } else if (!block.role && block.weight < 2 && style.open < (block.weight > 1.1 && block.weight < 1.3 ? 3 : 2) && !readTitleNumber(block.text)) block.weight = 0;
-    if (block.weight && standsOut(block)) block.candidate = true;
+    if (block.weight) block.candidate = true;
   }
   list = mergeTitles(list, book);
   setLevels(list, known, book);
@@ -237,10 +239,16 @@ function mergeTitles(list, book) {
     const both = before && (before.candidate || before.sure) && (block.candidate || block.sure) && before.page === block.page && !(before.sure && block.sure);
     if (both && before.leaf === block.leaf) {
       const gap = (block.lines[0].base - before.lines.at(-1).base) / Math.max(before.size, block.size);
-      const alike = Math.abs(before.size - block.size) < before.size * 0.03 && before.style.bold === block.style.bold && before.style.font === block.style.font;
+      const above = before.tail || before;
+      const alike = Math.abs(above.size - block.size) < above.size * (block.leaf.scanned ? 0.12 : 0.03) && above.style.bold === block.style.bold && above.style.font === block.style.font;
       const usual = book.leading.get(Math.round(block.size * 2) / 2) / block.size || 1.25;
+      // A line that has no room for the next word goes on below, also with wide spacing.
+      const lastLine = before.lines.at(-1);
+      const first = block.lines[0];
+      const word = width(first.box) * (/^\S+/.exec(block.text)?.[0].length || 1) / Math.max(1, textOf(first).length);
+      const full = lastLine.limit - lastLine.box[2] < (isCentered(lastLine, lastLine.leaf) ? word / 2 : word) + block.size * 0.3;
       const label = titleLabel.test(before.text) || titleLabelFirst.test(before.text);
-      if (gap > 0 && ((alike && gap < Math.max(1.45, Math.min(usual, 1.6) * 1.05) && !readTitleNumber(block.text) && !titleLabel.test(block.text) && !(before.sure && block.lines.length > 1)) || (label && gap < 6 && !titleLabel.test(block.text)))) {
+      if (gap > 0 && ((alike && gap < Math.max(1.45, Math.min(usual, 1.6) * 1.05, full ? 1.95 : 0) && !readTitleNumber(block.text) && !titleLabel.test(block.text) && !(before.sure && block.lines.length > 1)) || (label && gap < 6 && !titleLabel.test(block.text)))) {
         before.lines = [...before.lines, ...block.lines];
         before.sure ||= block.sure;
         before.candidate ||= block.candidate;
@@ -248,6 +256,7 @@ function mergeTitles(list, book) {
         before.role ??= block.role;
         before.weight = Math.max(before.weight || 0, block.weight || 0);
         prepare(before);
+        before.tail = { size: block.size, style: block.style };
         continue;
       }
     }
@@ -262,7 +271,7 @@ function setLevels(list, known, book) {
   const ranks = [];
   const rankOf = block => {
     const capitals = !/\p{Ll}/u.test(block.text) && !block.style.bold;
-    let rank = ranks.find(item => Math.abs(item.size - block.size) < block.size * 0.04 && item.bold === block.style.bold && item.italic === block.style.italic && item.capitals === capitals);
+    let rank = ranks.find(item => Math.abs(item.size - block.size) < block.size * (block.leaf.scanned ? 0.14 : 0.04) && item.bold === block.style.bold && item.italic === block.style.italic && item.capitals === capitals);
     if (!rank) ranks.push(rank = { size: block.size, bold: block.style.bold, italic: block.style.italic, capitals, levels: new Tally(), depths: new Tally(), count: 0, pages: new Set() });
     return rank;
   };

@@ -67,6 +67,7 @@ function piecesOf(item, links) {
 }
 
 function scriptOf(item, line) {
+  if (line.loose || line.slanted) return null;
   const lift = line.base - item.base;
   const small = item.size < line.size * 0.87;
   if (lift > line.size * (small ? 0.12 : 0.26)) return "sup";

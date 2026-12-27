@@ -1,6 +1,6 @@
 // Finds the lines that open an item of a list or a note at the foot of the page.
 import { describe, textOf } from "./segments.js";
-import { readMarker } from "./text.js";
+import { ornament, readMarker } from "./text.js";
 import { centerY, commonValue, median, width } from "./util.js";
 
 // Bullets painted as small shapes in front of a line.
@@ -33,7 +33,7 @@ function textStart(line, count) {
 // Sets line.marker and line.textLeft on lines that open an item. Numbers need company: a lone
 // "1998." at the start of a line is part of a sentence.
 export function findMarkers(leaves) {
-  const lines = leaves.flatMap(leaf => leaf.entries ? leaf.lines.slice(0, leaf.entriesFrom) : leaf.lines);
+  const lines = leaves.flatMap(leaf => leaf.entries ? [] : leaf.lines);
   const open = [];
   lines.forEach((line, index) => {
     if (line.code || line.noteMark) return;
@@ -45,7 +45,7 @@ export function findMarkers(leaves) {
     }
     const text = textOf(line);
     const marker = readMarker(text);
-    if (!marker) return;
+    if (!marker || ornament.test(text)) return;
     const rest = text.slice(marker.length);
     marker.count = text.slice(0, marker.length).replace(/\s/g, "").length;
     // A lone bullet can stand on a line of its own, numbers cannot.
@@ -141,7 +141,7 @@ export function findCode(leaf, book) {
   if (book.mono) return;
   const { lines } = leaf;
   // The number or bullet of a list is set in the type of the text, also when the item is not.
-  const isMono = line => describe(line).mono >= 0.9 && line.items[0].mono;
+  const isMono = line => !line.bullet && describe(line).mono >= 0.9 && line.items[0].mono;
   for (let index = 0; index < lines.length; index += 1) {
     if (!isMono(lines[index])) continue;
     let end = index;
@@ -160,7 +160,7 @@ export function findCode(leaf, book) {
     const isHeading = group.length <= 2 && group.every(line => line.size > book.size * 1.12);
     // The term of an explained list: one line, with its explanation further in below it.
     const isTerm = group.length === 1 && after && after.box[0] > group[0].box[0] + book.size * 1.2 && after.base - group[0].base < usual * 1.3 && Math.abs(group[0].box[0] - leaf.x0) < book.size * 0.6;
-    if (!partOfText && !isHeading && !isTerm && words.length > 1) for (const line of group) line.code = true;
+    if (!partOfText && !isHeading && !isTerm && (words.length > 1 || /[^\p{L}\p{N}]/u.test(words))) for (const line of group) line.code = true;
     index = end;
   }
 }
