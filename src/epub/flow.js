@@ -371,10 +371,15 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
     const result = [];
     for (const run of runs ?? []) {
       const note = notes.has(run.note) ? run.note : null;
+      // The second paragraph of a list item.
+      if (run.text === "\n") {
+        if (result.length && !result.at(-1).lineBreak) result.push({ text: "\n", lineBreak: true });
+        continue;
+      }
       // A row of dots leads the eye on paper; on a phone it only overflows.
       let value = cleanText(run.text).replace(/[ \t\n\f\u2028\u2029]+/gu, " ").replace(/([.·…])(?: ?\1){10,}/gu, match => match[0].repeat(10));
       const last = result.at(-1);
-      if (value[0] === " " && (!last || last.text.endsWith(" "))) value = value.slice(1);
+      if (value[0] === " " && (!last || /\s$/u.test(last.text))) value = value.slice(1);
       if (!value && note && last?.note !== note) value = cleanText(notes.get(note).block.marker) || "*";
       if (!value) continue;
       if (value === " ") {
@@ -387,6 +392,8 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
       const style = {
         note, target, href, bold: !heading && Boolean(run.bold), italic: Boolean(run.italic), mono: Boolean(run.mono),
         sup: Boolean(run.sup), sub: Boolean(run.sub) && !run.sup,
+        // Struck-out words are no longer valid, for example in a contract. The line must not get lost.
+        strike: Boolean(run.strike), underline: Boolean(run.underline) && !heading && !linked,
         color: heading || linked || run.color === commonColor ? null : readableColor(run.color),
       };
       if (last && Object.keys(style).every(key => last[key] === style[key])) last.text += value;
@@ -398,12 +405,15 @@ export function renderBook(model, book, { inert = false, omit = new Map() } = {}
 
   function inline(runs, { heading = false } = {}) {
     return tidy(runs, heading).map(run => {
+      if (run.lineBreak) return "<br/>";
       const [, before, middle, after] = /^(\s*)([\s\S]*?)(\s*)$/u.exec(run.text);
       let html = escapeXml(middle);
       if (run.color) html = `<span style="color:${run.color}">${html}</span>`;
       if (run.mono) html = `<code>${html}</code>`;
       if (run.italic) html = `<i>${html}</i>`;
       if (run.bold) html = `<b>${html}</b>`;
+      if (run.underline) html = `<u>${html}</u>`;
+      if (run.strike) html = `<s>${html}</s>`;
       if (run.sup) html = `<sup>${html}</sup>`;
       if (run.sub) html = `<sub>${html}</sub>`;
       if (run.note) {

@@ -1,7 +1,8 @@
 // Sorts what is painted besides text: pictures, drawings, table lines, frames, bullets, rules, decoration.
 import { findGrids } from "./grid.js";
 import { describe, textOf } from "./segments.js";
-import { readLines, thinLimit } from "./shapes.js";
+import { readLines, readShapes, thinLimit } from "./shapes.js";
+import { markStrokes } from "./strokes.js";
 import { captionStart } from "./text.js";
 import { centerY, groupBoxes, height, holds, near, overlapX, overlapY, unionAll, width } from "./util.js";
 
@@ -46,6 +47,9 @@ function highlightsText(item, segments, size) {
     unionAll(inside.map(segment => segment.box))[2] >= item.box[2] - size && unionAll(inside.map(segment => segment.box))[0] <= item.box[0] + size;
 }
 
+const holdsLetters = (box, segments) => segments.some(({ base, size, items }) => base > box[1] && base - size * 0.5 < box[3] && base < box[3] + size * 0.2 &&
+  items.some(item => (item.chars || []).some((x, index) => item.text[index].trim() && x > box[0] && x < box[2] - size * 0.2)));
+
 // Whether the text in an area reads like running text and not like labels.
 export function isRunningText(segments, box) {
   const wide = segments.filter(segment => width(segment.box) > width(box) * 0.55 && textOf(segment).split(" ").length > 4);
@@ -76,11 +80,14 @@ function toRule(item) {
   return null;
 }
 
+const mayBeStroke = item => !isWhite(item.fill || item.stroke) && (toRule(item) === "level" || (item.stroke && !item.fill));
+
 export function sortGraphics(page, segments, size) {
-  const result = { figures: [], grids: [], rules: [], frames: [], bullets: [], unclear: 0 };
+  const result = { figures: [], grids: [], rules: [], frames: [], bullets: [], unclear: 0, unsureStrokes: 0 };
   const graphics = page.items.filter(item => item.type !== "text" && item.box[2] > 0 && item.box[3] > 0 && item.box[0] < page.width && item.box[1] < page.height);
   const parts = [];
   const quiet = [];
+  const uprights = graphics.filter(item => item.type === "path" && !isPageBackground(item, page)).flatMap(item => readLines(item).upright);
   for (const item of graphics) {
     if (item.type === "path") {
       if (!item.fill && !item.stroke) continue;
@@ -90,7 +97,9 @@ export function sortGraphics(page, segments, size) {
         continue;
       }
       if (toRule(item) === "level" && width(item.box) < size * 0.8 && fillsGap(item, segments)) continue;
-      if (toRule(item) === "level" && decoratesText(item, segments)) {
+      const stroke = mayBeStroke(item) ? markStrokes(item, segments, uprights, size) : null;
+      if (stroke === "unsure") result.unsureStrokes += 1;
+      if (stroke || (toRule(item) === "level" && decoratesText(item, segments))) {
         quiet.push(item);
         continue;
       }
@@ -149,8 +158,12 @@ export function sortGraphics(page, segments, size) {
       }
       const words = inside(box);
       if (w < size * 0.95 && h < size * 0.95 && !words.length) {
-        result.bullets.push({ box, items });
-        continue;
+        // A small sign in the middle of a line that is more than a dot is a picture.
+        const beside = segments.some(segment => segment.base > box[1] && segment.base - segment.size * 0.4 < box[3] && segment.box[0] < box[0] && box[0] - segment.box[2] < size * 0.8);
+        if (!beside || items.length < 2 || Math.max(w, h) < size * 0.6) {
+          result.bullets.push({ box, items });
+          continue;
+        }
       }
       if (only && highlightsText(only, segments, size)) continue;
       const lines = items.map(readLines).reduce((all, next) => ({ level: all.level.concat(next.level), upright: all.upright.concat(next.upright),
@@ -169,7 +182,12 @@ export function sortGraphics(page, segments, size) {
         const long = (list, length) => list.filter(line => line.painted && line.to - line.from > length * 0.8).length;
         if (!lines.other && words.length > 3 && long(lines.level, w) > 2 && long(lines.upright, h) > 2) result.unclear += 1;
       }
-      if (isFrame(items, box, words)) {
+      // A key or a button painted around a word of a sentence: the word stays in its line.
+      const inLine = words.length > 0 && h < size * 2.4 && segments.some(other => !words.includes(other) && !other.used && words.some(word => Math.abs(word.base - other.base) < size * 0.15 &&
+        Math.max(other.box[0] - box[2], box[0] - other.box[2]) < size) && width(other.box) > size * 3);
+      // The same around a few letters in the middle of a line.
+      if (!words.length && h < size * 2.4 && w < size * 14 && holdsLetters(box, segments)) continue;
+      if (isFrame(items, box, words) || inLine) {
         if (words.length) {
           result.frames.push({ box, items, segments: words });
           continue;
@@ -266,3 +284,36 @@ function stripes(a, b) {
   return (sameColumn && Math.abs(overlapY(a.box, b.box)) < 0.6) || (sameRow && Math.abs(overlapX(a.box, b.box)) < 0.6);
 }
 
+
+// Which edges of a drawing cut through its parts: the clip ends there and the outline goes on.
+function cutEdges({ box, items }, size) {
+  const edges = new Set();
+  for (const item of items) {
+    if (item.type !== "path") continue;
+    const shapes = readShapes(item);
+    if (!shapes?.length) continue;
+    const whole = unionAll(shapes.map(shape => shape.box));
+    [whole[0] - item.box[0], whole[1] - item.box[1], item.box[2] - whole[2], item.box[3] - whole[3]].forEach((beyond, side) => {
+      if (beyond < -size && Math.abs(item.box[side] - box[side]) < 1.5) edges.add(side);
+    });
+  }
+  return edges;
+}
+
+// A sheet of a spreadsheet is printed over several pages, and a chart on it goes on where the
+// page ends. Returns the pages with such parts: both halves have to be there.
+export function findCutDrawings(sheets) {
+  const parts = sheets.flatMap(sheet => sheet.drawings.filter(drawing => drawing.items.length > 3 || width(drawing.box) > 20).map(({ box, items }) => ({ page: sheet.page.number, box, edges: cutEdges({ box, items }, 3) })));
+  const pages = new Set();
+  const same = (a, b, from, to) => Math.abs(a.box[from] - b.box[from]) < 4 || Math.abs(a.box[to] - b.box[to]) < 4;
+  for (const first of parts) {
+    for (const second of parts) {
+      if (second.page <= first.page || second.page > first.page + 12) continue;
+      if ((first.edges.has(2) && second.edges.has(0) && same(first, second, 1, 3)) || (first.edges.has(3) && second.edges.has(1) && same(first, second, 0, 2))) {
+        pages.add(first.page);
+        pages.add(second.page);
+      }
+    }
+  }
+  return [...pages].sort((a, b) => a - b);
+}

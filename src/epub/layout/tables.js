@@ -1,6 +1,7 @@
 // Builds tables: from painted grids, from tables with only a few lines, and from columns of
 // short text without any lines when the signs are strong.
 import { gridRows } from "./grid.js";
+import { standSideBySide } from "./order.js";
 import { buildLines, describe, textOf } from "./segments.js";
 import { readLines } from "./shapes.js";
 import { captionStart, endsSentence, leader, startsLower } from "./text.js";
@@ -301,10 +302,32 @@ export function tablesFromAlignment(segments, { size, page, bands = [] }) {
     if (!striped && !(numbers >= 1 && table.columns > numbers && !(table.columns === 2 && share(0) > 0.7)) && !(table.columns >= 3 && (numbers || table.rows.length >= 4))) continue;
     // Bullets and numbers in front of text are a list.
     if (table.columns === 2 && median(words.filter((_, index) => index % 2 === 0).map(segment => width(segment.box))) < size * 1.6) continue;
+    // Signatures beside each other are blocks of text.
+    const sides = Array.from({ length: table.columns }, (_, column) => texts.filter(cell => cell.column === column).flatMap(cell => cell.segments)
+      .map(segment => ({ box: segment.box, base: segment.base, size: segment.size, text: textOf(segment) })));
+    if (sides.slice(1).every((side, column) => standSideBySide(sides[column], side, size))) continue;
     words.forEach(segment => { segment.used = "table"; });
     tables.push(finish({ type: "table", page, box: unionAll(words.map(segment => segment.box)), ...table, unruled: true }));
   }
   return tables;
+}
+
+// Whether rows of short pieces in columns are left that became no table: at least two rows with
+// three columns, and more rows with two or three close to them.
+export function hasLooseTable(segments, size) {
+  let run = { three: 0, two: 0, last: -Infinity };
+  for (const row of rowsOf(segments.filter(segment => !segment.used))) {
+    const columns = row.segments.filter((segment, index) => index && segment.box[0] - row.segments[index - 1].box[2] > size * 1.1).length + 1;
+    const small = median(row.segments.map(segment => width(segment.box))) < size * 13;
+    // Columns of a newspaper go on in the middle of a sentence.
+    const flowing = row.segments.filter(segment => startsLower(textOf(segment))).length > row.segments.length * 0.6;
+    if (columns < 2 || !small || flowing) continue;
+    if (row.base - run.last > size * 6) run = { three: 0, two: 0 };
+    run[columns > 2 ? "three" : "two"] += 1;
+    run.last = row.base;
+    if (run.three > 1 && run.three + run.two > 2) return true;
+  }
+  return false;
 }
 
 const cellText = cell => cell.lines.map(textOf).join(" ");

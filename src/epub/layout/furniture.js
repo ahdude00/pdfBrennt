@@ -28,7 +28,7 @@ function pageNumbers(row) {
   return found;
 }
 
-const keyOf = text => text.toLowerCase().replace(/\d+/g, "#").replace(/(^|[\s\-–—|])[ivxlc]+(?=$|[\s\-–—|])/g, "$1#").replace(/[^\p{L}#]+/gu, " ").trim();
+const keyOf = text => text.toLowerCase().replace(/\d+/g, "#").replace(/(^|[\s\-–—|])[ivxlc]+(?=$|[\s\-–—|])/g, "$1#").replace(/[^\p{L}#]+/gu, "");
 
 function edgeRows(page, segments) {
   const rows = [];
@@ -52,6 +52,10 @@ function edgeRows(page, segments) {
     ...pick([...rows].reverse(), "bottom", row => row.base > page.height * (1 - zone), row => page.height - row.base),
   ];
 }
+
+// Small capitals mix two sizes in one line, so any size in common counts.
+const sharesType = (a, b) => Math.abs(a.size - b.size) < b.size * 0.06 || a.segments.some(one => one.items.some(item => b.segments.some(two => two.items.some(other =>
+  other.font === item.font && Math.abs(other.size - item.size) < item.size * 0.03))));
 
 // sheets: [{ page, segments, scanned }]. Marks segments as used and returns what was taken out.
 export function removeFurniture(sheets, bodySize) {
@@ -101,6 +105,7 @@ export function removeFurniture(sheets, bodySize) {
       const large = row.size > bodySize * 1.25;
       const wordy = row.text.length > 110;
       const bare = /^\W*([ivxlc]+|\d+)\W*$/i.test(row.text);
+      row.bare = bare;
       row.numbered = !wordy && (!large || bare) && row.numbers.some(number => steady(counted.get(offsetOf(row, number))));
       row.repeated = /\p{L}{2}|\p{L}#|#\p{L}/u.test(row.key) && !wordy && steady(keys.get(row.key)) && fitsHead(row) && (!large || keys.get(row.key).length >= Math.max(3, total * 0.5));
       row.often = keys.get(row.key).length >= 5;
@@ -109,6 +114,22 @@ export function removeFurniture(sheets, bodySize) {
     // Where most lines differ from page to page, the text begins.
     const share = slot.rows.filter(row => row.sure).length / slot.rows.length;
     if (share < 0.4) for (const row of slot.rows) row.sure = false;
+  }
+  // Many books print the number at the foot only where a chapter opens and else in the head. The
+  // distance between printed and counted number is known from there, or from other such feet.
+  const offsets = new Map();
+  for (const row of rows) for (const { value, roman } of row.numbers) {
+    const offset = `${roman}${value - row.page}`;
+    if (!offsets.has(offset)) offsets.set(offset, { sure: 0, bare: new Set() });
+    if (row.numbered && row.sure) offsets.get(offset).sure += 1;
+    if (row.bare) offsets.get(offset).bare.add(row.page);
+  }
+  for (const row of rows) {
+    if (row.sure || !row.bare || row.depth > 0) continue;
+    row.numbered = row.sure = row.numbers.some(({ value, roman }) => {
+      const { sure, bare } = offsets.get(`${roman}${value - row.page}`);
+      return sure >= enough || (bare.size >= 3 && row.slot.rows.filter(other => other.bare).length >= row.slot.rows.length * 0.6);
+    });
   }
   const byPage = new Map();
   for (const row of rows) {
@@ -128,7 +149,7 @@ export function removeFurniture(sheets, bodySize) {
     let outer = true;
     for (const row of list) {
       const sure = row.slot.rows.filter(other => other.sure && other.page !== row.page);
-      const alike = sure.filter(other => Math.abs(other.size - row.size) < row.size * 0.06);
+      const alike = sure.filter(other => sharesType(other, row));
       // A head that changes with every chapter: this height is known to hold heads of this size.
       const changing = outer && !row.sure && alike.length >= 3 && alike.length >= row.slot.rows.length * 0.4 &&
         row.gap > row.size * 1.5 && row.text.length < 110 && !(endsSentence(row.text) && row.text.length > 40);

@@ -120,7 +120,9 @@ export function breakScore(line, next, { after, first, item, leaf, book }) {
   if (gap <= 0) return 9;
   if (Math.abs(line.size - next.size) > size * (leaf.scanned ? 0.25 : 0.05) && !(sharesSize(line, next) && Math.min(line.size, next.size) > size * 0.8)) score += 3.5;
   const leading = leadingAt(leaf, book, size);
-  const excess = gap / leading - 1 - tolerance;
+  // A tall sign in a line pushes the lines apart.
+  const pushed = Math.max(line.picture || 0, next.picture || 0);
+  const excess = (gap - Math.max(0, pushed - size * 0.8)) / leading - 1 - tolerance;
   if (excess > 0.05) score += 1.8 + excess * 5;
   if (excess > 1.4) return 9;
 
@@ -158,6 +160,19 @@ export function breakScore(line, next, { after, first, item, leaf, book }) {
   if (style.font !== nextStyle.font && style.mono < 0.5 && nextStyle.mono < 0.5 && style.bold === nextStyle.bold && style.italic === nextStyle.italic) score += 0.5;
   if (style.color !== nextStyle.color) score += 0.8;
   return score;
+}
+
+// Small pictures between the words count as words: the line reaches as far as they do.
+export function absorbInline(leaf) {
+  for (const figure of leaf.figures) {
+    const { box } = figure;
+    const line = leaf.lines.find(item => (box[3] - box[1]) < item.size * 2.4 && overlapY(item.box, box) > Math.min(box[3] - box[1], item.box[3] - item.box[1]) * 0.6 &&
+      box[0] - right(item) < item.size * 1.5 && left(item) - box[2] < item.size * 1.5);
+    if (!line) continue;
+    figure.inline = line;
+    line.picture = Math.max(line.picture || 0, box[3] - box[1]);
+    line.box = [Math.min(left(line), box[0]), line.box[1], Math.max(right(line), box[2]), line.box[3]];
+  }
 }
 
 // Whether the text of one column, page or part goes on in the next one.

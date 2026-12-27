@@ -167,6 +167,21 @@ test("removes Roman page numbers and numbers such as 3 / 12", () => {
   assert.equal(book.report.removed.pageNumbers, 6);
 });
 
+test("removes heads in small capitals and numbers that stand at the foot of opening pages only", () => {
+  const capitals = (content, x) => content.split(" ").flatMap((word, index, all) => {
+    const from = x + all.slice(0, index).join(" ").length * 5 + (index ? 5 : 0);
+    return [text(word[0], from, 30, { size: 10 }), text(word.slice(1).toLocaleUpperCase("tr"), from + 5, 30, { size: 8, width: word.length * 5 - 6 })];
+  });
+  const chapters = ["Eski Yollar", "Taş Köprüler", "Büyük Kemerler", "Yeni Geçitler"];
+  const pages = Array.from({ length: 16 }, (_, index) => index % 4 === 0
+    ? [text(chapters[index / 4], 50, 90, { size: 18, bold: true }), ...paragraph(120, 20, { seed: index }), text(String(index + 1), 172, 580)]
+    : [...capitals(chapters[Math.floor(index / 4)], 50), text(String(index + 1), 290, 30), ...paragraph(70, 24, { seed: index })]);
+  const book = layout(pages);
+  assert.equal(book.report.removed.pageNumbers, 16);
+  assert.deepEqual(texts(book, "heading"), chapters);
+  assert.ok(!book.blocks.some(block => block.type === "paragraph" && /\d|YOLLAR/.test(plain(block.runs))));
+});
+
 test("keeps the last line of a page, a word that often opens a page, and a year at the page edge", () => {
   const pages = Array.from({ length: 10 }, (_, index) => [text("Üst Bilgi", 50, 30, { size: 8 }), text(index % 4 ? ["Bir", "İki", "Üç"][index % 3] + " kelime".repeat(index) : "Örnek:", 50, 60),
     ...paragraph(90, 30, { seed: index, last: 1 }), text(index === 4 ? "1984" : `son satır ${"abcdefghij"[index]} burada`, 50, 570)]);
@@ -218,6 +233,30 @@ test("bold words that open a paragraph, code and large quotations are no heading
   const book = layout([[...paragraph(60, 5), text("Uyarı.", 50, 135, { bold: true }), text("Bu satırın başı kalın yazılmıştır ve sürer.", 83, 135), ...paragraph(160, 5),
     text("komut --secenek", 70, 240, { mono: true, bold: true }), ...paragraph(270, 5), text("Büyük harflerle dizilmiş uzun bir alıntı cümlesi.", 50, 355, { size: 14, width: 240 }), ...paragraph(390, 5)]]);
   assert.equal(of(book, "heading").length, 0);
+});
+
+test("deep numbers, court titles and lines in the middle are headings at the size of the text", () => {
+  const book = layout([[text("2 Yöntem", 50, 60, { size: 16, bold: true }), ...paragraph(85, 4), text("2.1 Veri", 50, 150, { size: 13, bold: true }), ...paragraph(170, 4), text("2.1.1 Kaynaklar", 50, 235, { bold: true }), ...paragraph(255, 4),
+    text("2.1.1.1 Arşiv belgeleri", 50, 320, { italic: true }), ...paragraph(334, 4), text("2.1.1.2 Görüşmeler", 50, 398, { italic: true }), ...paragraph(412, 4)]]);
+  assert.deepEqual(of(book, "heading").map(block => block.level), [1, 2, 3, 4, 4]);
+  const middle = (content, base, options) => text(content, 175 - content.length * 2.5, base, options);
+  const court = layout([[middle("T.C.", 60, { bold: true }), middle("ANKARA", 73, { bold: true }), middle("12. ASLİYE HUKUK MAHKEMESİ", 86, { bold: true }), ...paragraph(120, 5), middle("GEREKÇELİ KARAR", 200, { bold: true }), ...paragraph(225, 5), text("DELİLLER:", 50, 305, { bold: true }), ...paragraph(328, 5)]]);
+  assert.deepEqual(texts(court, "heading"), ["T.C. ANKARA 12. ASLİYE HUKUK MAHKEMESİ", "GEREKÇELİ KARAR", "DELİLLER:"]);
+});
+
+test("titles of note boxes, terms, options and bold sentences are no headings", () => {
+  const boxed = [rectangle([45, 126, 305, 190], { stroke: "#555555" }), text("Yedek almadan önce", 52, 140, { bold: true }), ...paragraph(156, 3, { x: 52, letters: 49 })];
+  const terms = ["Dosya adı", "Boyut", "--sessiz"].flatMap((term, index) => [text(term, 50, 225 + index * 45, { bold: true }), ...paragraph(238 + index * 45, 2, { x: 75, letters: 45, seed: index })]);
+  const book = layout([[...paragraph(60, 4), ...boxed, ...terms, text("Bu işlem geri alınamaz ve bütün kayıtlar kalıcı", 50, 385, { bold: true, width: 250 }), text("olarak silinir, buna göre karar verin", 50, 397, { bold: true }), ...paragraph(425, 4),
+    text("Uyarı", 50, 495, { bold: true }), ...paragraph(515, 4)]]);
+  assert.deepEqual(texts(book, "heading"), []);
+});
+
+test("names below the title are lines in the middle, not headings", () => {
+  const middle = (content, base, options = {}) => text(content, 175 - content.length * (options.size || 10) / 4, base, options);
+  const book = layout([[middle("Bir Veri Tabanı", 60, { size: 16, bold: true }), middle("Ayşe Yılmaz", 90, { size: 12 }), middle("Mehmet Demir", 104, { size: 12 }), middle("Örnek Yazılım", 118, { size: 12, italic: true }), middle("Özet", 145, { size: 12, bold: true }), ...paragraph(165, 8)], paragraph(60, 20)]);
+  assert.deepEqual(texts(book, "heading"), ["Bir Veri Tabanı", "Özet"]);
+  assert.deepEqual(of(book, "paragraph").slice(0, 3).map(block => [plain(block.runs), block.align]), [["Ayşe Yılmaz", "center"], ["Mehmet Demir", "center"], ["Örnek Yazılım", "center"]]);
 });
 
 test("the printed contents become a list of links without dots and page numbers", () => {
@@ -281,6 +320,20 @@ test("numbered lists keep their start, and a number that opens a line of text is
 test("a list item goes on in its next lines and on the next page", () => {
   const book = layout([[...paragraph(60, 4), text("•", 60, 560), text("Bu madde sayfanın sonunda başlıyor ve", 72, 560, { width: 228 })], [text("öteki sayfada bitiyor.", 72, 60), text("•", 60, 73), text("Son madde", 72, 73), ...paragraph(110, 5)]]);
   assert.deepEqual(of(book, "list").flatMap(list => list.items.map(item => plain(item.runs))), ["Bu madde sayfanın sonunda başlıyor ve öteki sayfada bitiyor.", "Son madde"]);
+});
+
+test("a second paragraph in an item does not start the list again", () => {
+  const item = (number, base) => [text(`${number}.`, 55, base), ...paragraph(base, 2, { x: 70, letters: 46, seed: number })];
+  const book = layout([[...paragraph(60, 4), ...item(1, 125), ...paragraph(155, 2, { x: 70, letters: 46, seed: 9 }), ...item(2, 186), ...item(3, 216), ...paragraph(250, 4)]]);
+  assert.deepEqual(of(book, "list").map(list => list.items.length), [3]);
+  assert.match(plain(of(book, "list")[0].items[0].runs), /\.\n/);
+});
+
+test("rows of numbers in program text are no contents", () => {
+  const rows = [[10, 1], [10, 2], [10, 3], [5, 4], [5, 5]].map(([a, b], index) => [text(String(a), 60, 140 + index * 11, { mono: true, size: 9 }), text(String(b), 120, 140 + index * 11, { mono: true, size: 9 })]).flat();
+  const book = layout([[...paragraph(60, 5), ...rows, ...paragraph(220, 5)]]);
+  assert.equal(of(book, "code")[0].lines.length, 5);
+  assert.equal(book.report.words.removed, 0);
 });
 
 // --- Notes ---
@@ -451,9 +504,82 @@ test("a large first letter goes back to its word", () => {
   assert.equal(of(book, "paragraph").length, 2);
 });
 
+test("a large first letter that is a word of its own stays one", () => {
+  const cap = (letter, rest) => plain(layout([[text(letter, 50, 82, { size: 40, width: 24 }), text(`${rest} road goes on over the hills`, 78, 60, { width: 222 }), text("and nobody knows where it ends", 78, 72, { width: 222 }), ...paragraph(84, 3),
+    text("It was a long way and a long night, she said about it.", 50, 160), ...paragraph(190, 5)]], { language: "en" }).blocks[0].runs);
+  startsWith(cap("A", "long"), "A long road");
+  startsWith(cap("A", "bout"), "About road");
+});
+
 test("an ornament between paragraphs is a break", () => {
   const book = layout([[...paragraph(60, 5), text("* * *", 162, 145), ...paragraph(175, 5)]]);
   assert.equal(kinds(book), "paragraph break paragraph");
+});
+
+// --- Lines through and under words ---
+
+const struck = (content, x, base) => line(x, base - 2.5, x + content.length * 5, base - 2.5);
+const marked = (book, name) => book.blocks.flatMap(block => [block.runs, ...(block.items || []).map(item => item.runs), ...(block.rows || []).flat().map(cell => cell.runs)]).flatMap(runs => runs || []).filter(run => run[name]).map(run => run.text.trim());
+
+test("a line through words is kept as struck out, a line below as underlined, for those words only", () => {
+  const book = layout([[text("Madde 5 aynen geçerlidir ve kalır.", 50, 60), struck("aynen", 90, 60), line(120, 61.3, 169.5, 61.3), ...paragraph(100, 6)]]);
+  assert.deepEqual(marked(book, "strike"), ["aynen"]);
+  assert.deepEqual(marked(book, "underline"), ["geçerlidir"]);
+  const bar = layout([[text("Madde 5 aynen geçerlidir ve kalır.", 50, 60), rectangle([90, 57, 115, 57.8], { fill: "#000000" }), ...paragraph(100, 6)]]);
+  assert.deepEqual(marked(bar, "strike"), ["aynen"]);
+});
+
+test("struck out words are kept over a line end, in lists and in tables", () => {
+  const lines = paragraph(60, 3, { last: 0.6 });
+  const two = layout([[...lines, line(200, 57.5, 300, 57.5), line(50, 69.5, 120, 69.5)]]);
+  assert.equal(marked(two, "strike").length, 1);
+  const list = layout([[...paragraph(60, 4), text("• Birinci madde", 60, 125), struck("Birinci", 70, 125), text("• İkinci madde", 60, 138)]]);
+  assert.deepEqual(marked(list, "strike"), ["Birinci"]);
+  const table = layout([[...paragraph(60, 4), ...grid([50, 120, 200, 300], [120, 136, 152, 168, 184]), ...cells(data, [50, 120, 200], 120, 16), struck("2022", 54, 164), ...paragraph(220, 4)]]);
+  assert.deepEqual(marked(table, "strike"), ["2022"]);
+  assert.deepEqual(marked(table, "underline"), []);
+});
+
+test("table lines, note rules, fraction bars, form lines and links are neither struck nor underlined", () => {
+  const nothing = book => assert.deepEqual([marked(book, "strike"), marked(book, "underline"), book.report.uncertain.filter(entry => entry.kind === "strike")], [[], [], []]);
+  nothing(layout([[...paragraph(60, 4), ...grid([50, 120, 200, 300], [120, 136, 152, 168, 184]), ...cells(data, [50, 120, 200], 120, 16), ...paragraph(220, 4)]]));
+  nothing(layout([[...paragraph(60, 5), line(50, 118, 130, 118), sup("1", 50, 132), text("Bir not.", 55, 132, { size: 8 })]]));
+  nothing(layout([[...paragraph(60, 4), text("Oran", 50, 130), text("1", 75, 126, { size: 7 }), line(74.5, 127.5, 79, 127.5), text("4", 75, 133.5, { size: 7 }), text("olur ve kalır.", 84, 130), ...paragraph(160, 4)]]));
+  nothing(layout([[...paragraph(60, 4), text("Adı:", 50, 130), line(75, 131, 180, 131), ...paragraph(160, 4)]]));
+  nothing(layout([{ items: [text("Bkz. ornek.com adresi", 50, 60), line(75, 61.3, 120, 61.3), ...paragraph(100, 4)], links: [{ box: [75, 50, 120, 63], url: "https://ornek.com/", page: null, y: null }] }]));
+});
+
+test("a line that only grazes words is reported and not guessed", () => {
+  const book = layout([[text("Madde 5 aynen geçerlidir ve kalır.", 50, 60), line(75, 57.5, 122, 57.5), ...paragraph(100, 6)]]);
+  assert.deepEqual(marked(book, "strike"), []);
+  assert.deepEqual(book.report.uncertain.map(entry => entry.kind), ["strike"]);
+});
+
+// --- Pictures in lines, blocks beside each other ---
+
+test("small pictures and painted keys do not cut a sentence", () => {
+  const sentence = [text("Kaydetmek için önce", 50, 84, { width: 100 }), curve([153, 75, 163, 85]), text("simgesine basın ve sonra", 166, 84, { width: 134 }), text("gelen soruya olumlu yanıt verin.", 50, 98)];
+  const book = layout([[...paragraph(60, 2, { open: true }), ...sentence.map((item, index) => index ? item : { ...item, text: item.text.toLowerCase() }), ...paragraph(130, 5)]]);
+  assert.equal(of(book, "paragraph").length, 2);
+  const key = layout([[text("Şimdi", 50, 60), rectangle([80, 50, 104, 63], { stroke: "#444444" }), text("Ctrl", 82, 60), text("tuşuna basılı tutup bekleyin.", 108, 60), ...paragraph(100, 5)]]);
+  assert.equal(plain(key.blocks[0].runs), "Şimdi Ctrl tuşuna basılı tutup bekleyin.");
+  assert.equal(of(key, "drawing").length, 0);
+});
+
+test("signatures beside each other are read one after the other, labels with values across", () => {
+  const middle = (content, x, base) => text(content, x - content.length * 2.5, base);
+  const book = layout([[...paragraph(60, 5), ...[["Başkan 34567", "Mehmet Öz", "e-imzalıdır"], ["Üye 45678", "Fatma Demirtaş", "e-imzalıdır"], ["Üye 98765", "Ali Can", "e-imzalıdır"]].flatMap((block, column) => block.map((content, row) => middle(content, 90 + column * 100, 160 + row * 13)))]]);
+  assert.deepEqual(texts(book, "paragraph").slice(1), ["Başkan 34567", "Mehmet Öz", "e-imzalıdır", "Üye 45678", "Fatma Demirtaş", "e-imzalıdır", "Üye 98765", "Ali Can", "e-imzalıdır"]);
+  const sides = layout([[...paragraph(60, 5), ...["KİRAYA VEREN", "Ayşe Yılmaz", "İmza"].map((content, row) => text(content, 50, 160 + row * 13)), ...["KİRACI", "Mehmet Demir", "İmza"].map((content, row) => text(content, 230, 160 + row * 13))]]);
+  assert.deepEqual(texts(sides, "paragraph").slice(1), ["KİRAYA VEREN", "Ayşe Yılmaz", "İmza", "KİRACI", "Mehmet Demir", "İmza"]);
+  const labels = layout([[...paragraph(60, 5), ...[["DAVACI", ": Ahmet Yılmaz"], ["VEKİLİ", ": Av. Zeynep Kaya"], ["DAVALI", ": Mehmet Öz"]].flatMap(([label, value], row) => [text(label, 50, 160 + row * 13, { bold: true }), text(value, 120, 160 + row * 13)])]]);
+  assert.deepEqual(texts(labels, "paragraph").slice(1), ["DAVACI : Ahmet Yılmaz", "VEKİLİ : Av. Zeynep Kaya", "DAVALI : Mehmet Öz"]);
+});
+
+test("a remark in small type below a table does not cut the paragraph around both", () => {
+  const book = layout([paragraph(60, 6, { open: true }), [...grid([50, 120, 200, 300], [50, 66, 82, 98, 114]), ...cells(data, [50, 120, 200], 50, 16), text("Kaynak: ölçümler", 50, 126, { size: 8 }),
+    ...paragraph(150, 5, { seed: 4 }).map((item, index) => index ? item : { ...item, text: item.text.toLowerCase() }), ...paragraph(230, 5)]]);
+  assert.equal(kinds(book), "paragraph table paragraph paragraph");
 });
 
 // --- Scans and other pages ---
@@ -463,6 +589,25 @@ test("a scan with recognized text gives the text and leaves out the photo", () =
   assert.equal(kinds(book), "paragraph");
   assert.equal(book.report.uncertain[0].kind, "ocr");
   assert.equal(book.report.images.missing.length, 0);
+});
+
+test("a table that falls apart in a scan is reported", () => {
+  const word = (content, x, base) => ({ ...text(content, x, base), invisible: true });
+  const rows = [["Ürün", "Fiyat", "Not"], ["Uzun adlı", "12,50", "kısa bir"], ["ürün", "", "açıklama"], ["İkinci", "8,00", "yok"], ["Üçüncü", "9,00", "Var"]];
+  const items = rows.flatMap((row, index) => row.map((content, column) => content && word(content, 50 + column * 90, 200 + index * 14 + (index === 2 ? -2 : 0))).filter(Boolean));
+  const book = layout([[image("t.png", [0, 0, 400, 600]), ...paragraph(60, 6).map(item => ({ ...item, invisible: true })), ...items]]);
+  assert.ok(book.report.uncertain.some(entry => entry.kind === "table") || of(book, "table").length === 1);
+  const prose = layout([[image("t.png", [0, 0, 400, 600]), ...paragraph(60, 30).map(item => ({ ...item, invisible: true }))]]);
+  assert.ok(!prose.report.uncertain.some(entry => entry.kind === "table"));
+});
+
+test("a chart that goes on on the next page is reported", () => {
+  const part = (box, from, to) => ({ type: "path", box, fill: null, stroke: "#000000", width: 0.5, mark: null, svg: `<path d="M${from} ${box[1]}L${to} ${box[3]}L${from} ${box[3]}" fill="none" stroke="#000000"/>` });
+  const left = [part([200, 100, 360, 200], 200, 500), part([200, 110, 360, 180], 200, 480), curve([210, 120, 230, 150]), curve([250, 120, 270, 150])];
+  const right = [part([40, 100, 180, 200], -120, 180), part([40, 110, 160, 180], -120, 160), curve([60, 120, 80, 150]), curve([100, 120, 120, 150])];
+  const pages = kind => layout([left, right]).report.uncertain.filter(entry => entry.kind === kind).map(entry => entry.page);
+  assert.deepEqual(pages("drawing"), [1, 2]);
+  assert.deepEqual(layout([[curve([60, 120, 80, 150])], [curve([60, 120, 80, 150])]]).report.uncertain, []);
 });
 
 test("a scan without text keeps the photo and is reported", () => {

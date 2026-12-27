@@ -1,6 +1,6 @@
 // The order in which the parts of a page are read: columns from left to right, full-width parts
 // between them, narrow notes in the margin after the text beside them.
-// A part is { box, base, size, bold, mono, segment } for text and { box, figure } for anything else.
+// A part is { box, base, size, bold, mono, text, segment } for text and { box, figure } for anything else.
 import { centerX, clusterValues, height, median, overlapY, unionAll, width } from "./util.js";
 
 const isText = part => !!part.segment;
@@ -16,6 +16,42 @@ function countRows(parts) {
     }
   }
   return rows;
+}
+
+// Words found in blocks for signatures.
+const signature = /(^|[^\p{L}])(imza|kaşe|başkan[ıi]?|üye|h[aâ]kim|k[aâ]tip|müdürü?|memuru?|avukat|av\.|vekili|kiracı|kiralayan|kiraya veren|alıcı|satıcı|işveren|işçi|taraf|yetkili(si)?|onay(layan)?|hazırlayan|tanık|şahit|danışman|jüri|teslim (eden|alan)|signature|signed|witness|director|chairman|landlord|tenant|seller|buyer|date)(?=$|[^\p{L}])/iu;
+
+// Two short blocks beside each other, such as two signatures, are read one after the other. A
+// label with its value, with a colon or a number between them, is read across.
+export function standSideBySide(left, right, size) {
+  // With three blocks only the two at the strip are compared.
+  const columnsOf = parts => {
+    const groups = [];
+    for (const part of [...parts].sort((a, b) => a.box[0] - b.box[0])) {
+      const last = groups.at(-1);
+      if (last && part.box[0] < last.end + size) {
+        last.parts.push(part);
+        last.end = Math.max(last.end, part.box[2]);
+      } else groups.push({ parts: [part], end: part.box[2] });
+    }
+    return groups.map(group => group.parts.sort((a, b) => a.base - b.base));
+  };
+  const [l, r] = [columnsOf(left).at(-1), columnsOf(right)[0]];
+  const rows = [countRows(l), countRows(r)];
+  if (Math.min(...rows) < 2 || Math.max(...rows) > 8 || rows[0] !== l.length || rows[1] !== r.length) return false;
+  const [a, b] = [l, r].map(parts => unionAll(parts.map(part => part.box)));
+  if (b[0] - a[2] < size * 2.5 || Math.abs(a[1] - b[1]) > size * 1.5) return false;
+  if (r.some(part => /^\s*[:=]/.test(part.text)) || l.some(part => /:\s*$/.test(part.text))) return false;
+  const texts = [...l, ...r].map(part => part.text || "");
+  if (r.filter(part => /^[\d\s.,%₺$€/-]+$/.test(part.text || "")).length > r.length * 0.5) return false;
+  const isCentered = parts => {
+    const middle = centerX(parts[0].box);
+    const widths = parts.map(part => width(part.box));
+    return parts.every(part => Math.abs(centerX(part.box) - middle) < size * 0.7) && Math.max(...widths) - Math.min(...widths) > size * 1.5;
+  };
+  // Signatures are short: a few words in a line.
+  if (texts.reduce((sum, text) => sum + text.split(/\s+/).length, 0) > texts.length * 4) return false;
+  return (isCentered(l) && isCentered(r)) || (texts.some(text => signature.test(text.toLocaleLowerCase("tr"))) && Math.min(width(a), width(b)) > Math.max(width(a), width(b)) * 0.35);
 }
 
 const top = parts => Math.min(...parts.map(part => part.box[1]));
@@ -54,6 +90,30 @@ function judge(left, right, size) {
   return "columns";
 }
 
+// Blocks beside each other often stand below the last line of a text. Stretches without a wide
+// gap are tried together, the longest first.
+function findBlocks(zone, strip, size) {
+  const chunks = [];
+  for (const part of [...zone].sort((a, b) => a.box[1] - b.box[1])) {
+    const last = chunks.at(-1);
+    if (last && part.box[1] - last.end < size * 0.9) {
+      last.parts.push(part);
+      last.end = Math.max(last.end, part.box[3]);
+    } else chunks.push({ parts: [part], end: part.box[3] });
+  }
+  if (chunks.length > 12) return null;
+  for (let length = chunks.length; length > 0; length -= 1) {
+    for (let first = chunks.length - length; first >= 0; first -= 1) {
+      const parts = chunks.slice(first, first + length).flatMap(chunk => chunk.parts);
+      if (!parts.every(isText)) continue;
+      const left = parts.filter(part => part.box[2] <= strip[0] + 0.1);
+      const right = parts.filter(part => part.box[0] >= strip[1]);
+      if (left.length > 1 && right.length > 1 && Math.abs(top(left) - top(right)) < size * 1.5 && standSideBySide(left, right, size)) return { left, right, from: top(parts), to: bottom(parts), walled: true };
+    }
+  }
+  return null;
+}
+
 // Finds the strips of white that part the text into columns.
 function findStrip(parts, size) {
   const texts = parts.filter(isText);
@@ -73,10 +133,12 @@ function findStrip(parts, size) {
         const zone = parts.filter(part => !crossing.includes(part) && (part.box[1] + part.box[3]) / 2 > from && (part.box[1] + part.box[3]) / 2 < start);
         const left = zone.filter(part => part.box[2] <= strip[0] + 0.1);
         const right = zone.filter(part => part.box[0] >= strip[1]);
-        const kind = left.length && right.length ? judge(left, right, size) : null;
+        const blocks = left.length && right.length ? findBlocks(zone, strip, size) : null;
+        if (blocks && (!best || best.score < blocks.to - blocks.from)) best = { score: blocks.to - blocks.from, kind: "blocks", ...blocks };
+        const kind = !blocks && left.length && right.length ? judge(left, right, size) : null;
         if (kind) {
           const tall = Math.min(bottom(left), bottom(right)) - Math.max(top(left), top(right));
-          const score = tall * (kind === "columns" ? 1 : 0.6);
+          const score = tall * (kind.startsWith("aside") ? 0.6 : 1);
           if (!best || score > best.score * 1.05) best = { score, kind, left, right, from, to: start, walled: start <= region[3] };
         }
       }
@@ -116,7 +178,7 @@ function findCut(strip, size) {
   return null;
 }
 
-// Returns leaves in reading order: { parts, box, aside? }.
+// Returns leaves in reading order: { parts, box, aside?, single? }.
 export function readingOrder(parts, size, depth = 0) {
   if (!parts.length) return [];
   const strip = depth < 12 ? findStrip(parts, size) : null;
@@ -138,14 +200,15 @@ export function readingOrder(parts, size, depth = 0) {
       return [...readingOrder([...above, ...upper], size, depth + 1), ...readingOrder([...lower, ...below], size, depth + 1)];
     }
   }
-  if (strip.kind !== "columns") {
+  if (strip.kind.startsWith("aside")) {
     const side = strip.kind === "aside-left" ? left : right;
     const main = strip.kind === "aside-left" ? right : left;
     const flow = readingOrder([...above, ...main, ...below], size, depth + 1);
     return [...flow, { parts: side, box: unionAll(side.map(part => part.box)), aside: true }];
   }
-  return [...readingOrder(above, size, depth + 1), ...readingOrder(left, size, depth + 1),
-    ...readingOrder(right, size, depth + 1), ...readingOrder(below, size, depth + 1)];
+  // In blocks such as signatures every line stands for itself.
+  const side = parts => readingOrder(parts, size, depth + 1).map(leaf => strip.kind === "blocks" ? { ...leaf, single: true } : leaf);
+  return [...readingOrder(above, size, depth + 1), ...side(left), ...side(right), ...readingOrder(below, size, depth + 1)];
 }
 
 // How often the order jumps back up inside one stretch. High values mean that nothing was understood.

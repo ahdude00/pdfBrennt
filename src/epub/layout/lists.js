@@ -22,10 +22,37 @@ const fits = (level, item) => {
   return level.last.marker.style === item.marker.style && item.marker.value === level.last.marker.value + 1;
 };
 
-export function buildLists(blocks) {
+// The level whose item a paragraph continues: it hangs under the text of the item, not under the marker.
+function ownerOf(levels, paragraph, next, book) {
+  const { lines } = paragraph;
+  if (!lines || paragraph.align || lines[0].leaf.single) return -1;
+  const place = line => line.box[0] - (line.leaf.x0 || 0);
+  return levels.findLastIndex(({ last }) => {
+    const hang = last.textLeft - (last.leaf.x0 || 0);
+    const close = line => Math.abs(place(line) - hang) < last.size * 0.35;
+    if (last.textLeft - last.left < last.size * 0.6 || Math.abs(lines[0].size - last.size) > last.size * 0.06 || !close(lines[0])) return false;
+    // A first line can be indented as far by chance; then the second line is not.
+    if (lines.length > 1) return lines.slice(1).every(line => line.leaf !== lines[0].leaf || close(line));
+    return !book.indented || (next?.type === "item" && Math.abs(next.left - (next.leaf.x0 || 0) - (last.left - (last.leaf.x0 || 0))) < last.size * 0.5);
+  });
+}
+
+export function buildLists(blocks, book = {}) {
   const result = [];
   let levels = [];
-  for (const block of blocks) {
+  for (const [index, block] of blocks.entries()) {
+    if (block.type === "paragraph" && levels.length) {
+      const owner = ownerOf(levels, block, blocks[index + 1], book);
+      // Only a numbered list that goes on needs this. Elsewhere the paragraph stands alone, which
+      // keeps it whole and shows no new start.
+      const later = owner < 0 ? null : blocks.slice(index + 1, index + 6).find(other => other.type !== "paragraph" && other.type !== "note");
+      if (later?.type === "item" && ordered(later.marker) && fits(levels[owner], later) && !levels[owner].entry.children) {
+        // An item holds one text, so its second paragraph follows after a line break.
+        levels = levels.slice(0, owner + 1);
+        levels[owner].entry.runs.push({ text: "\n" }, ...block.runs);
+        continue;
+      }
+    }
     if (block.type !== "item") {
       // Notes at the foot of a page and pictures beside the items do not end the list.
       if (block.type !== "note" && !block.beside) levels = [];

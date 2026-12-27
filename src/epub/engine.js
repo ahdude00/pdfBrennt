@@ -81,6 +81,8 @@ const reasons = {
   font: "Bazı harflerin karşılığı PDF’de yok, metin eksik veya yanlış olabilir.",
   order: "Metnin sırası tam anlaşılamadı.",
   table: "Tablo tam anlaşılamadı.",
+  strike: "Üstü çizili yazı olabilir, çizgi kitaba geçmemiş olabilir. PDF ile karşılaştırın.",
+  drawing: "Bir çizim sayfa sonunda kesiliyor, kitapta parçalı duruyor.",
   formula: "Formüller tam aktarılamamış olabilir.",
   rotated: "Yan veya eğik duran yazı var.",
   other: "Yazı tipi, renk veya desen PDF’dekinden farklı görünebilir. Bu sayfaları PDF ile karşılaştırın.",

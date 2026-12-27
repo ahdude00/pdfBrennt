@@ -125,6 +125,20 @@ test("package: fixed layout, nested contents and unsafe names", () => {
   assert.throws(() => packageEpub({ title: "", documents: [documents[0], { ...documents[0], name: "Page-1.xhtml" }] }), /file name/u);
 });
 
+test("flow: struck-out and underlined words keep their lines", () => {
+  const book = write([
+    heading(1, "Madde ", "a"),
+    paragraph("Kira ", run("1.000", { strike: true }), " ", run("2.000", { underline: true }), " TL. ", run("site", { href: "https://example.org/", underline: true })),
+  ]);
+  assert.match(book.html, /Kira <s>1\.000<\/s> <u>2\.000<\/u> TL\. <a href="https:\/\/example\.org\/">site<\/a>/);
+});
+
+test("flow: a list item can hold a second paragraph", () => {
+  const items = [{ runs: [run("Birinci. "), run("\n"), run(" Devamı.")] }, { runs: [run("İkinci"), run("\n")] }];
+  const book = write([heading(1, "Bir", "a"), { type: "list", ordered: true, page: 1, items }]);
+  assert.match(book.html, /<li>Birinci\. ?<br\/>Devamı\.<\/li>\s*<li>İkinci<\/li>/u);
+});
+
 test("flow: every kind of block", () => {
   const book = write([
     paragraph("Kapak"),

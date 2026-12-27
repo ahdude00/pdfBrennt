@@ -4,18 +4,18 @@ import { auditBook } from "../audit.js";
 import { findEntries, markContentsPages, readEntries } from "./contents.js";
 import { claimCaptions, figureBlock, findFormulas, findMathFonts } from "./figures.js";
 import { removeFurniture, removeRepeatedFigures, summarizeRemoved } from "./furniture.js";
-import { sortGraphics } from "./graphics.js";
+import { findCutDrawings, sortGraphics } from "./graphics.js";
 import { findHeadings } from "./headings.js";
 import { buildLists } from "./lists.js";
 import { attachBullets, codeLines, findCode, findMarkers, findNoteMarks } from "./markers.js";
 import { collectNotes, linkEndnotes, linkNotes } from "./notes.js";
 import { jumps, readingOrder } from "./order.js";
-import { continues, cutParagraphs, isCentered, measureBook, measureLeading, measureLimits } from "./paragraphs.js";
+import { absorbInline, continues, cutParagraphs, isCentered, measureBook, measureLeading, measureLimits } from "./paragraphs.js";
 import { collectWords, makeRuns, runsText, withoutBold } from "./runs.js";
 import { buildLines, describe, textOf } from "./segments.js";
 import { prepareSheet, readTags, slantedSegments } from "./sheet.js";
-import { joinTables, rowsOf, tableFromFrame, tableFromGrid, tablesFromAlignment, tablesFromRules } from "./tables.js";
-import { letters, ornament } from "./text.js";
+import { hasLooseTable, joinTables, rowsOf, tableFromFrame, tableFromGrid, tablesFromAlignment, tablesFromRules } from "./tables.js";
+import { letters, lower, ornament, startsLower } from "./text.js";
 import { centerY, holds, overlapX, overlapY, Tally, union, unionAll } from "./util.js";
 
 const stopWords = {
@@ -87,6 +87,7 @@ function sortPage(sheet, book, fonts) {
   sheet.slantedLeft = slanted.filter(segment => !segment.used);
   sheet.tables = [];
   sheet.drawings = [];
+  if (sorted.unsureStrokes) sheet.uncertain.push({ page: page.number, kind: "strike", detail: "a line through letters" });
   if (sorted.unclear) sheet.uncertain.push({ page: page.number, kind: "table", detail: "lines without clear cells" });
   sheet.bands = [];
   for (const found of sorted.grids) {
@@ -134,6 +135,10 @@ function finishPage(sheet, book) {
     sheet.rules = sheet.rules.filter(rule => !used.has(rule));
     if (!sheet.contents) sheet.tables.push(...tablesFromAlignment(segments, { size, page: page.number, bands: sheet.bands }));
   }
+  // Text right above or below a table in a scan often is the rest of a cell.
+  const frayed = () => rowsOf(segments.filter(segment => !segment.used)).some(row => sheet.tables.some(({ box }) => overlapX(row.box, box) > 0 && -overlapY(row.box, box) < size * 0.9 &&
+    (row.segments.length > 1 || startsLower(textOf(row.segments[0])))));
+  if (sheet.scanned && !sheet.contents && (hasLooseTable(segments, size) || frayed())) sheet.uncertain.push({ page: page.number, kind: "table", detail: "columns in a scan" });
   sheet.figures = [...sheet.drawings, ...sheet.tables];
   claimCaptions(sheet.figures, segments, size);
 }
@@ -144,14 +149,14 @@ function makeLeaves(sheet, book) {
   const free = sheet.segments.filter(segment => !segment.used);
   for (const segment of free) segment.bold = describe(segment).bold;
   const parts = [
-    ...free.map(segment => ({ box: segment.box, base: segment.base, size: segment.size, bold: segment.bold, mono: !book.mono && describe(segment).mono > 0.8, segment })),
+    ...free.map(segment => ({ box: segment.box, base: segment.base, size: segment.size, bold: segment.bold, mono: !book.mono && describe(segment).mono > 0.8, text: textOf(segment), segment })),
     ...figures.map(figure => ({ box: figure.caption ? unionAll([figure.box, ...figure.caption.flat().map(segment => segment.box)]) : figure.box, figure })),
   ];
   let ordered = readingOrder(parts, book.size);
   ordered = orderByTags(sheet, ordered) || ordered;
-  const leaves = ordered.map(({ parts: own, aside }) => {
+  const leaves = ordered.map(({ parts: own, aside, single }) => {
     const lines = buildLines(own.filter(part => part.segment).map(part => part.segment));
-    const leaf = { page: page.number, lines, figures: own.filter(part => part.figure).map(part => part.figure), aside: !!aside, scanned: sheet.scanned, sheet, book };
+    const leaf = { page: page.number, lines, figures: own.filter(part => part.figure).map(part => part.figure), aside: !!aside, single: !!single, scanned: sheet.scanned, sheet, book };
     for (const line of lines) {
       line.page = page.number;
       line.leaf = leaf;
@@ -229,11 +234,20 @@ function joinDropCaps(leaf, book) {
     first.items = [...letter, ...first.items];
     first.text = undefined;
     first.dropCap = true;
-    if (/^\p{L}+$/u.test(text) && /^\p{L}/u.test(first.items[letter.length].text)) letter.at(-1).glued = true;
+    if (isOwnWord(text, textOf({ items: first.items.slice(letter.length) }), book)) letter.at(-1).text += " ";
     for (const line of beside) line.besideCap = true;
     lines.splice(index, 1);
     index -= 1;
   }
+}
+
+// "A long" or "O adam": whether the large letter is a word of its own. The rest of the text knows.
+function isOwnWord(cap, rest, { words, language }) {
+  const letter = lower(cap.replace(/[^\p{L}]/gu, ""), language);
+  const next = lower(/^\p{L}+/u.exec(rest)?.[0] || "", language);
+  if (!/^[aiouyeéàó]$/.test(letter) || !next) return false;
+  const [alone, joined] = [words.get(next) || 0, words.get(letter + next) || 0];
+  return alone > joined && (words.get(letter) || 0) > 0;
 }
 
 const isFloat = node => node.kind === "figure" && node.figure.type !== "formula";
@@ -246,6 +260,8 @@ function placeFigures(leaf, blocks, nodes) {
     node.beside = leaf.lines.some(line => overlapY(line.box, figure.box) > line.size * 0.5 && overlapX(line.box, figure.box) <= 0);
     let at = own.length;
     while (at > 0 && own[at - 1].top > node.top - (own[at - 1].kind === "text" ? size * 0.4 : 0)) at -= 1;
+    // A small picture in a line follows the paragraph of that line.
+    if (figure.inline) at = own.findIndex(other => other.block?.lines.includes(figure.inline)) + 1 || at;
     own.splice(at, 0, node);
   }
   nodes.push(...own);
@@ -277,10 +293,12 @@ export function buildBook(model) {
     }
   }
   markContentsPages(sheets, rowsOf);
+  for (const page of findCutDrawings(sheets)) uncertain.push({ page, kind: "drawing", detail: "cut at the page edge" });
   for (const sheet of sheets) finishPage(sheet, book);
   let leaves = sheets.flatMap(sheet => makeLeaves(sheet, book));
 
   book.leading = measureLeading(leaves);
+  book.words = collectWords(leaves.flatMap(leaf => leaf.lines), book.language);
   Object.assign(book, measureBook(leaves, book.size));
   const links = new Map(sheets.map(sheet => [sheet.page.number, sheet.page.links || []]));
   book.linksOf = page => links.get(page) || [];
@@ -288,7 +306,8 @@ export function buildBook(model) {
     joinDropCaps(leaf, book);
     const left = attachBullets(leaf.lines, leaf.sheet.bullets);
     leaf.sheet.bullets = left;
-    measureLimits(leaf, leaf.sheet.figures.map(figure => figure.box), book);
+    absorbInline(leaf);
+    measureLimits(leaf, leaf.sheet.figures.filter(figure => !figure.inline).map(figure => figure.box), book);
   }
   leaves = findEntries(leaves);
   for (const leaf of leaves) {
@@ -354,9 +373,9 @@ function markStops(leaf) {
   leaf.lines.forEach((line, index) => {
     const above = leaf.lines[index - 1];
     if (!above) return;
-    const between = leaf.figures.some(({ box }) => centerY(box) > above.base - above.size * 0.5 && centerY(box) < line.base && overlapX(box, [leaf.x0, 0, leaf.x1, 0]) > 0 &&
+    const between = leaf.figures.some(({ box, inline }) => !inline && centerY(box) > above.base - above.size * 0.5 && centerY(box) < line.base && overlapX(box, [leaf.x0, 0, leaf.x1, 0]) > 0 &&
       box[1] > above.base - above.size && box[3] < line.base);
-    if (between || (line.noteZone && !above.noteZone && !above.noteMark) || line.noteMark || line.underRule) leaf.stops.add(index);
+    if (leaf.single || between || (line.noteZone && !above.noteZone && !above.noteMark) || line.noteMark || line.underRule) leaf.stops.add(index);
   });
 }
 
@@ -397,6 +416,7 @@ function readRole(block) {
 function joinNodes(nodes, book, removed) {
   const result = [];
   let open = null;
+  let parked = null; // a paragraph that stopped in the middle, with small text after it
   let lastTable = null;
   for (const node of nodes) {
     if (node.leaf.aside) {
@@ -414,6 +434,7 @@ function joinNodes(nodes, book, removed) {
       if (block.heading) {
         result.push(node);
         open = null;
+        parked = null;
         continue;
       }
       if (block.code) {
@@ -427,12 +448,26 @@ function joinNodes(nodes, book, removed) {
         continue;
       }
       const line = before?.lines.at(-1);
-      if (before && !before.code && !block.marker && !block.lines[0].marker && (before.leaf !== block.leaf || open.stopped) &&
+      if (before && !before.code && !block.marker && !block.lines[0].marker && (before.leaf !== block.leaf || open.stopped) && !before.leaf.single && !block.leaf.single &&
         continues(line, block.lines[0], { leaf: line.leaf, nextLeaf: block.leaf, after: block.lines[1], book })) {
         before.lines.push(...block.lines);
         open.stopped = false;
         continue;
       }
+      // Sources and remarks below a table or picture stand between two halves of a paragraph.
+      const small = block.lines[0].size < book.size * 0.93;
+      if (parked && !small) {
+        const { block: first } = parked.node;
+        const last = first.lines.at(-1);
+        if (!block.marker && !block.lines[0].marker && (first.leaf !== block.leaf || parked.stopped) && startsLower(textOf(block.lines[0])) &&
+          continues(last, block.lines[0], { leaf: last.leaf, nextLeaf: block.leaf, after: block.lines[1], book })) {
+          first.lines.push(...block.lines);
+          open = parked.node;
+          parked = null;
+          continue;
+        }
+        parked = null;
+      } else if (small && before && !before.code && before.lines[0].size >= book.size * 0.93) parked = { node: open, stopped: open.stopped };
       result.push(node);
       open = node;
       continue;
@@ -488,7 +523,7 @@ function assemble({ model, sheets, nodes, book, removed, uncertain }) {
       const { block } = node;
       const page = block.lines[0].page;
       if (block.heading) {
-        const runs = withoutBold(makeRuns(block.lines, book, {})).map(({ color, ...run }) => run);
+        const runs = withoutBold(makeRuns(block.lines, book, {}), ["color", "underline"]);
         if (!runs.length) continue;
         const heading = { type: "heading", level: block.heading, runs, page, id: `h${headings.length + 1}` };
         headings.push({ heading, page, top: block.lines[0].box[1], key: letters(runsText(runs)) });
@@ -512,12 +547,13 @@ function assemble({ model, sheets, nodes, book, removed, uncertain }) {
       const marker = block.lines[0].marker;
       if (marker) {
         const runs = makeRuns(block.lines, book, { skip: marker.count });
-        out.push({ type: "item", marker, runs, left: block.lines[0].markerLeft, textLeft: block.lines[0].textLeft, page, leaf });
+        out.push({ type: "item", marker, runs, left: block.lines[0].markerLeft, textLeft: block.lines[0].textLeft, page, leaf, size: block.lines[0].size });
         continue;
       }
       const runs = makeRuns(block.lines, book, {});
       if (!runs.length) continue;
       const paragraph = { type: "paragraph", runs, page };
+      if (leaf.book === book) Object.defineProperty(paragraph, "lines", { value: block.lines, configurable: true });
       const align = alignment(block);
       if (align) paragraph.align = align;
       out.push(paragraph);
@@ -540,7 +576,7 @@ function assemble({ model, sheets, nodes, book, removed, uncertain }) {
   }
 
   const target = findTargets(headings);
-  const blocks = buildLists(out).flatMap(block => block.type === "entries" ? entryList(block, headings, target, book, removed) : [block]);
+  const blocks = buildLists(out, book).flatMap(block => block.type === "entries" ? entryList(block, headings, target, book, removed) : [block]);
   linkNotes(blocks, notes);
   linkEndnotes(blocks);
   finishRuns(blocks, target);

@@ -76,6 +76,9 @@ export const captionStart = folded(/^\s*(şekil|sekil|tablo|çizelge|cizelge|res
 export const contentsTitle = folded(/^\s*(içindekiler|içerik|içindekiler tablosu|contents|table of contents|inhalt|inhaltsverzeichnis|sommaire|table des matières|índice|contenido|indice)\s*:?\s*$/u);
 export const notesTitle = folded(/^\s*(\d+\.?\s+)?(notlar|son\s?notlar|dipnotlar|notes|endnotes|end notes|notas|anmerkungen|endnoten|note)\s*:?\s*$/u);
 
+// What note boxes are called. It names the kind of the box and is no title.
+export const noteWord = folded(/^\s*(not|uyari|dikkat|önemli|önemli not|ipucu|tehlike|note|notes|warning|caution|tip|important|attention|hint|danger|nota|aviso|advertencia|atención|importante|consejo|achtung|hinweis|wichtig|warnung|remarque|avertissement)\s*[:.!]?\s*$/u);
+
 // Dots that lead the eye to a page number.
 export const leader = /(?:\s*[.…·‧_]\s*){4,}/u;
 

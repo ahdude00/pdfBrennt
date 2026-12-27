@@ -1,21 +1,22 @@
 // Decides which blocks are headings, and of which level.
 import { isCentered } from "./paragraphs.js";
 import { describe, textOf } from "./segments.js";
-import { captionStart, contentsTitle, endsFully, letters, ornament, readTitleNumber, titleLabel, titleLabelFirst } from "./text.js";
-import { Tally, width } from "./util.js";
+import { captionStart, contentsTitle, endsFully, letters, noteWord, ornament, readTitleNumber, titleLabel, titleLabelFirst } from "./text.js";
+import { holds, Tally, width } from "./util.js";
 
 const blockText = block => block.lines.map(textOf).join(" ");
 const styleKey = block => {
   const { bold, italic, font } = block.style;
   // Sizes in scans vary, so there they are put into wide steps.
   const step = block.leaf.scanned ? Math.round(Math.log(block.size / block.leaf.book.size) / 0.15) : Math.round(block.size * 2) / 2;
-  return [step, bold ? "b" : "", italic ? "i" : "", font].join("|");
+  return [step, bold ? "b" : "", italic ? "i" : "", font, block.centered && !bold ? "c" : ""].join("|");
 };
 
 function prepare(block) {
   block.text = blockText(block);
   block.size = Math.max(...block.lines.map(line => line.size));
   const styles = block.lines.map(describe);
+  block.centered = block.lines.every(line => line.leaf && line.limit !== undefined && isCentered(line, line.leaf));
   block.style = { bold: styles.every(style => style.bold), italic: styles.every(style => style.italic), mono: Math.min(...styles.map(style => style.mono)), font: styles[0].font, color: styles[0].color };
 }
 
@@ -117,6 +118,33 @@ function gapBelow(blocks, index) {
   return (next.lines[0].base - block.lines.at(-1).base) / next.lines[0].size;
 }
 
+// Up to four bold lines in the middle, such as the name of a court, are one title.
+function inTitleStack(blocks, index) {
+  const alike = (a, b) => a && b && a.leaf === b.leaf && b.centered && b.style.bold && Math.abs(a.size - b.size) < 0.3 && b.lines[0].base - a.lines.at(-1).base < b.size * 1.9;
+  if (!blocks[index].centered) return false;
+  let [from, to] = [index, index];
+  while (from > 0 && blocks[from - 1].centered && blocks[from - 1].style.bold && alike(blocks[from - 1], blocks[from])) from -= 1;
+  while (alike(blocks[to], blocks[to + 1])) to += 1;
+  return to > from && to - from < 4;
+}
+
+const isOption = /^[-–—]{1,2}[\p{L}\d]|[_<>{}|\\]|\p{L}\(\)|^\S+=/u;
+
+// A bold word with its explanation further in below it, or one of several such words.
+function isTerm(blocks, index) {
+  const [block, next, after] = [blocks[index], blocks[index + 1], blocks[index + 2]];
+  if (!next || next.leaf !== block.leaf || block.centered || next.style.bold || next.code) return false;
+  // Where all text stands further in than the headings, the text beside them says nothing.
+  const { frames } = block.leaf.book;
+  const usual = frames?.length ? frames.reduce((best, frame) => frame.count > best.count ? frame : best).x0 : 0;
+  const inset = line => line.box[0] - Math.max(usual, block.lines[0].box[0]) > block.size * 0.9;
+  if (!next.lines.every(inset)) return false;
+  return next.lines.length > 1 || (after?.leaf === block.leaf && after.style.bold && Math.abs(after.lines[0].box[0] - block.lines[0].box[0]) < block.size * 0.3);
+}
+
+// The first line of a box with text in it.
+const heads = (frame, block) => holds(frame.box, block.lines[0].box) && frame.segments.reduce((sum, segment) => sum + textOf(segment).length, 0) > block.text.length + 40;
+
 // Whether a block looks like a heading by its type and place alone. Returns a weight, 0 for no.
 function weigh(blocks, index, book) {
   const block = blocks[index];
@@ -126,6 +154,7 @@ function weigh(blocks, index, book) {
   if (captionStart.test(text) && size < book.size * 1.15) return 0;
   if (style.mono > 0.9 && !book.mono && size < book.size * 1.15) return 0;
   const ratio = size / book.size;
+  if (ratio < 1.5 && (noteWord.test(text) || block.leaf.sheet?.frames?.some(frame => heads(frame, block)))) return 0;
   const number = readTitleNumber(text);
   const words = text.split(/\s+/).length;
   // "Chapter 2" on a line of its own is a heading in any type.
@@ -141,18 +170,29 @@ function weigh(blocks, index, book) {
   const [above, below] = [gapAbove(blocks, index), gapBelow(blocks, index)];
   const usual = book.leading.get(Math.round(size * 2) / 2) / size || 1.2;
   const spaced = above > usual * 1.18;
-  const ends = /[.,;:]$/.test(text) && !(number && /^\S+$/.test(text));
+  const capitals = /\p{Lu}/u.test(text) && !/\p{Ll}/u.test(text) && letters(text).length > 3;
+  // "KARAR:" on a line of its own opens a part of a court paper.
+  const ends = /[.,;:]$/.test(text) && !/^\p{Lu}(\.\p{Lu})+\.$/u.test(text) && !(number && /^\S+$/.test(text)) && !(capitals && words <= 6 && /[^:]:$/.test(text));
   const next = blocks[index + 1];
   if (/^\p{Ll}/u.test(text) || /[,;]$/.test(text)) return 0;
+  if (isOption.test(text)) return 0;
+  // Bold words far apart on one line are the head of a table.
+  if (!number && block.lines[0].segments.some((segment, at, all) => at && segment.box[0] - all[at - 1].box[2] > size * 1.5)) return 0;
+  // A sentence in bold type.
+  if (!number && ((words > 14 || words > 9 && /\p{L}, \p{Ll}/u.test(text)) && !/\?$/.test(text) || /\p{Ll}[.!?] \p{Lu}/u.test(text))) return 0;
   if (style.bold && !book.bold) {
     if (ends && !(number && !/[:;,]$/.test(text))) return 0;
-    if (!spaced && below < usual * 1.18 && !number) return 0;
+    if (!spaced && below < usual * 1.18 && !number && !inTitleStack(blocks, index)) return 0;
+    if (!number && isTerm(blocks, index)) return 0;
     // Several bold lines in a row are a list or a table, not titles.
-    if (!number && next && next.leaf === block.leaf && next.style.bold && Math.abs(next.size - size) < 0.3 && below < usual * 1.6) return 0;
+    const stacked = inTitleStack(blocks, index);
+    if (!number && !stacked && next && next.leaf === block.leaf && next.style.bold && Math.abs(next.size - size) < 0.3 && below < usual * 1.6) return 0;
     return spaced ? 2 : 1;
   }
   if (ends) return 0;
-  const capitals = /\p{Lu}/u.test(text) && !/\p{Ll}/u.test(text) && letters(text).length > 3;
+  // In the middle of the line, apart from the text above and with text below it.
+  if (block.centered && above > usual * 1.3 && below > usual * 1.12 && words <= 14 && letters(text).length > 3 && !/[=∑∫√]/.test(text) &&
+    next?.leaf === block.leaf && !next.centered && !next.code && next.text.length > 60 && /^[\p{Lu}\p{N}"“«]/u.test(text)) return capitals ? 2 : 1.4;
   if (capitals && spaced && below > usual * 1.1 && words <= 14 && block.lines.length <= 2) return 1.5;
   // A lone line in a font the text does not use, such as small capitals, above ordinary text.
   if (!style.bold && block.lines.length === 1 && style.font !== book.font && spaced && words <= 10 && next && next.leaf === block.leaf &&
@@ -190,14 +230,17 @@ export function findHeadings(blocks, model, book) {
     if (block.weight) style.open += 1;
   });
 
-  // One heading of a kind can end with a full stop when the others do not.
+  // One heading of a kind can end with a full stop or be the name of an option when the others are not.
   list.forEach((block, index) => {
     const style = styles.get(styleKey(block));
     if (block.sure || block.weight || !block.style.bold || book.bold || style.open + style.sure < 3 || style.open + style.sure < style.all * 0.75) return;
-    if (!/[^.]\.$/.test(block.text) || block.lines.length > 1 || block.text.length > 80) return;
-    block.text = block.text.slice(0, -1);
+    if (block.lines.length > 1 || block.text.length > 80) return;
+    const { text } = block;
+    if (/[^.]\.$/.test(text)) block.text = text.slice(0, -1);
+    else if (/^--?[\p{L}-]+$/u.test(text)) block.text = `X${text.replace(/-/g, "")}`;
+    else return;
     block.weight = weigh(list, index, book);
-    block.text += ".";
+    block.text = text;
   });
 
   // Titles that open the book: only the largest line counts, the rest is the title page.
@@ -214,21 +257,65 @@ export function findHeadings(blocks, model, book) {
     for (const block of own) if (block.size < largest * 0.97 && block.weight && !later(block)) block.weight = 0;
   }
 
+  quietTitlePage(list, styleKey);
+  chainNumbers(list);
   for (const block of list) {
     if (block.sure || !block.weight) continue;
+    if (block.parent) {
+      block.candidate = true;
+      continue;
+    }
     const style = styles.get(styleKey(block));
     const ratio = block.size / book.size;
     // A type that makes up much of the text is no heading type.
     if (!block.role && block.weight !== 2.5 && ratio < 1.3 && style.length > total * 0.15 && style.all > 6) block.weight = 0;
     else if (known && !block.role && block.weight !== 2.5) {
       const trusted = style.sure >= 2 && style.sure >= (style.sure + style.open) * 0.5;
-      if (!trusted && (ratio < 1.15 || style.sure === 0 && ratio < 1.3 && !contentsTitle.test(block.text))) block.weight = 0;
+      // Bookmarks can stop at the chapters. A bold type used for nothing but titles counts then.
+      const own = style.bold && style.sure === 0 && block.weight >= 2 && style.open >= 3 && style.open >= style.all * 0.75;
+      if (!trusted && !own && (ratio < 1.15 || style.sure === 0 && ratio < 1.3 && !contentsTitle.test(block.text))) block.weight = 0;
     } else if (!block.role && block.weight < 2 && style.open < (block.weight > 1.1 && block.weight < 1.3 ? 3 : 2) && !readTitleNumber(block.text)) block.weight = 0;
     if (block.weight) block.candidate = true;
   }
   list = mergeTitles(list, book);
   setLevels(list, known, book);
   return list;
+}
+
+// Names, places and dates under the title are no headings, although they are larger than the text.
+function quietTitlePage(list, styleOf) {
+  const first = list.filter(block => block.page <= 2 && !block.sure && block.weight);
+  if (!first.length) return;
+  const title = first.reduce((best, block) => block.size > best.size * 1.02 ? block : best);
+  const own = list.filter(block => block.page === title.page);
+  for (const block of own.slice(own.indexOf(title) + 1)) {
+    if (block.lines.length > 2 && !block.weight) break;
+    if (!block.weight) continue;
+    if (block.sure || block.style.bold || readTitleNumber(block.text) || contentsTitle.test(block.text) || block.size > title.size * 0.98) break;
+    if (list.some(other => other.page > title.page && other.weight && styleOf(other) === styleOf(block))) break;
+    block.weight = 0;
+  }
+}
+
+// 2.1.3.4 is a heading when 2.1.3 is one and 2.1.3.3 stands before it, in whatever type.
+function chainNumbers(list) {
+  const numbers = new Map();
+  for (const block of list) {
+    const number = readTitleNumber(block.text);
+    if (!number || block.code || block.entry || block.note) continue;
+    const key = number.parts.join(".");
+    if (!block.sure && !block.weight) {
+      const rest = block.text.trim().slice(number.length);
+      const parent = numbers.get(number.parts.slice(0, -1).join("."));
+      const last = Number(number.parts.at(-1));
+      const before = last === 1 || numbers.has([...number.parts.slice(0, -1), last - 1].join("."));
+      if (number.parts.length < 2 || !parent || !before || block.lines.length > 3 || block.text.length > 160 || !/^\p{Lu}/u.test(rest) || /[.;,:]$/.test(rest) || rest.split(/\s+/).length > 20) continue;
+      if (block.style.mono > 0.9 && !block.leaf.book.mono) continue;
+      block.weight = 2.2;
+      block.parent = parent;
+    }
+    numbers.set(key, block);
+  }
 }
 
 // A title over two lines, or a label such as "Chapter 2" with the title below it.
@@ -248,7 +335,7 @@ function mergeTitles(list, book) {
       const word = width(first.box) * (/^\S+/.exec(block.text)?.[0].length || 1) / Math.max(1, textOf(first).length);
       const full = lastLine.limit - lastLine.box[2] < (isCentered(lastLine, lastLine.leaf) ? word / 2 : word) + block.size * 0.3;
       const label = titleLabel.test(before.text) || titleLabelFirst.test(before.text);
-      if (gap > 0 && ((alike && gap < Math.max(1.45, Math.min(usual, 1.6) * 1.05, full ? 1.95 : 0) && !readTitleNumber(block.text) && !titleLabel.test(block.text) && !(before.sure && block.lines.length > 1)) || (label && gap < 6 && !titleLabel.test(block.text)))) {
+      if (gap > 0 && ((alike && gap < Math.max(1.45, Math.min(usual, 1.6) * 1.05, full ? 1.95 : 0) && (!readTitleNumber(block.text) || before.centered && block.centered && !readTitleNumber(before.text)) && !titleLabel.test(block.text) && !(before.sure && block.lines.length > 1)) || (label && gap < 6 && !titleLabel.test(block.text)))) {
         before.lines = [...before.lines, ...block.lines];
         before.sure ||= block.sure;
         before.candidate ||= block.candidate;
@@ -322,6 +409,7 @@ function setLevels(list, known, book) {
 
 // Levels without holes, starting at 1.
 function normalize(list) {
+  for (const block of list) if (block.parent && block.heading) block.heading = Math.min(6, (block.parent.heading || 1) + 1);
   const used = [...new Set(list.filter(block => block.heading).map(block => block.heading))].sort((a, b) => a - b);
   for (const block of list) if (block.heading) block.heading = Math.min(6, used.indexOf(block.heading) + 1);
 }

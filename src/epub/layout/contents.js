@@ -1,5 +1,5 @@
 // Finds the printed contents page and the index, whose lines are entries and not sentences.
-import { textOf } from "./segments.js";
+import { describe, textOf } from "./segments.js";
 import { contentsTitle, romanValue } from "./text.js";
 import { clusterValues } from "./util.js";
 
@@ -39,7 +39,9 @@ export function markContentsPages(sheets, rowsOf) {
 
 // Finds the lines of a leaf that are entries: { from, to } or null.
 function findRun(leaf, entries, title, open) {
-  const isNumbered = index => entries[index].number !== null;
+  // Rows of a data file end in numbers too; entries are words in the type of the book.
+  const isEntry = index => /\p{L}{2}/u.test(entries[index].text) && (leaf.book.mono || describe(leaf.lines[index]).mono < 0.8);
+  const isNumbered = index => entries[index].number !== null && (entries[index].dotted || isEntry(index));
   const first = title >= 0 ? title + 1 : entries.findIndex((_, index) => isNumbered(index));
   if (first < 0) return null;
   let last = -1;

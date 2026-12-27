@@ -45,12 +45,15 @@ function linkFor(box, links) {
   return links.find(link => centerY(box) > link.box[1] - 1 && centerY(box) < link.box[3] + 1 && overlapX(link.box, box) > Math.min(width(box) * 0.6, 200)) || null;
 }
 
-// Cuts a piece where a link begins or ends.
+const isOver = ({ from, to }, x) => x > from - 0.3 && x < to + 0.3;
+
+// Cuts a piece where a link, or a line through or under the letters, begins or ends.
 function piecesOf(item, links) {
-  if (!links.length) return [{ text: item.text, link: null }];
   const touching = links.filter(link => centerY(item.box) > link.box[1] - 1 && centerY(item.box) < link.box[3] + 1 && overlapX(link.box, item.box) > item.size * 0.15);
-  if (!touching.length) return [{ text: item.text, link: null }];
-  if (!item.chars) return [{ text: item.text, link: linkFor(item.box, links) }];
+  const strokes = item.strokes || [];
+  const strokesAt = x => ({ strike: strokes.some(stroke => stroke.kind === "strike" && isOver(stroke, x)), underline: strokes.some(stroke => stroke.kind === "underline" && isOver(stroke, x)) });
+  if (!touching.length && !strokes.length) return [{ text: item.text, link: null }];
+  if (!item.chars) return [{ text: item.text, link: linkFor(item.box, links), ...strokesAt((item.box[0] + item.box[2]) / 2) }];
   const pieces = [];
   let index = 0;
   for (const letter of item.text) {
@@ -59,9 +62,10 @@ function piecesOf(item, links) {
     const x1 = item.chars[index] ?? item.box[2];
     const middle = (x0 + x1) / 2;
     const link = touching.find(({ box }) => middle > box[0] && middle < box[2]) || null;
+    const { strike, underline } = strokesAt(middle);
     const last = pieces.at(-1);
-    if (last && last.link === link) last.text += letter;
-    else pieces.push({ text: letter, link });
+    if (last && last.link === link && last.strike === strike && last.underline === underline) last.text += letter;
+    else pieces.push({ text: letter, link, strike, underline });
   }
   return pieces;
 }
@@ -98,7 +102,7 @@ function typeOf(items, index) {
   return after && after.box[0] - item.box[2] < item.size * 0.4 && !isStray(after) ? after : item;
 }
 
-const flags = ["bold", "italic", "mono", "sup", "sub", "color", "link"];
+const flags = ["bold", "italic", "mono", "sup", "sub", "strike", "underline", "color", "link"];
 const sameStyle = (a, b) => flags.every(flag => flag === "link" ? sameTarget(a.link, b.link) : (a[flag] || null) === (b[flag] || null));
 
 function push(runs, run) {
@@ -182,6 +186,8 @@ export function makeRuns(lines, book, { skip = 0, page = null, plain = false } =
         if (runs.length ? /\s$/.test(runs.at(-1).text) : true) text = text.trimStart();
         if (!text) continue;
         const run = { text, link: piece.link };
+        if (piece.strike) run.strike = true;
+        if (piece.underline && !piece.link) run.underline = true;
         const script = scriptOf(item, line);
         if (!plain) {
           if (type.bold) run.bold = true;
@@ -203,7 +209,7 @@ export function makeRuns(lines, book, { skip = 0, page = null, plain = false } =
   // The space after a word in another type belongs to the plain text beside it.
   for (let index = 0; index < runs.length - 1; index += 1) {
     const [run, next] = [runs[index], runs[index + 1]];
-    if (!/\s$/.test(run.text) || !(run.mono || run.link || run.sup || run.sub) || next.link) continue;
+    if (!/\s$/.test(run.text) || !(run.mono || run.link || run.sup || run.sub || run.strike || run.underline) || next.link) continue;
     run.text = run.text.trimEnd();
     if (run.text || /^\s/.test(next.text)) next.text = ` ${next.text.trimStart()}`;
   }
@@ -212,9 +218,12 @@ export function makeRuns(lines, book, { skip = 0, page = null, plain = false } =
 
 export const runsText = runs => runs.map(run => run.text).join("");
 
-// Removes a style that all runs share, for headings and head cells.
-export function withoutBold(runs) {
+// Removes the bold type of headings and head cells, and other styles named.
+export function withoutBold(runs, others = []) {
   const joined = [];
-  for (const { bold, ...run } of runs) push(joined, run);
+  for (const { bold, ...run } of runs) {
+    for (const name of others) delete run[name];
+    push(joined, run);
+  }
   return joined;
 }
