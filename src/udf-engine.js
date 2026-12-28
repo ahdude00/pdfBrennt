@@ -26,8 +26,8 @@ async function readFile(file) {
 }
 
 async function loadFallbackFont(family, face) {
-  const response = await fetch(fontUrls[family][face]);
-  if (!response.ok) throw new Error("UDF yazı tipi yüklenemedi. Yeniden deneyin.");
+  const response = await fetch(fontUrls[family][face]).catch(() => null);
+  if (!response?.ok) throw new Error("UDF yazı tipi yüklenemedi. Yeniden deneyin.");
   return new Uint8Array(await response.arrayBuffer());
 }
 

@@ -10,7 +10,7 @@ function decode(value, fail) {
       if (!Number.isFinite(code) || code > 0x10ffff) fail();
       return String.fromCodePoint(code);
     }
-    if (!(name in entities)) fail();
+    if (!Object.hasOwn(entities, name)) fail();
     return entities[name];
   });
 }

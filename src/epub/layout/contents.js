@@ -4,20 +4,33 @@ import { contentsTitle, romanValue } from "./text.js";
 import { clusterValues } from "./util.js";
 
 const dots = /\s*(?:[.…·‧_]\s*){3,}/u;
-const ending = /^(.*?)[\s.…·‧_]*?(?:\s|[.…·‧_]{2})\s*(\d{1,4}|[ivxlc]{1,7})\s*$/iu;
+const filler = /[\s.…·‧_]/u;
+
+// The number at the end of a line and the text before it. A space or two dots stand between them.
+// Read from the end letter by letter: a pattern for all of it takes seconds on long gaps.
+function splitEnding(line) {
+  const text = line.trimEnd();
+  let start = text.length;
+  while (start && !filler.test(text[start - 1])) start -= 1;
+  const number = text.slice(start);
+  if (!/^(\d{1,4}|[ivxlc]{1,7})$/iu.test(number) || !/(\s|[.…·‧_]{2})$/u.test(text.slice(Math.max(0, start - 2), start))) return null;
+  let end = start;
+  while (end && filler.test(text[end - 1])) end -= 1;
+  return { text: text.slice(0, end), number };
+}
 
 // Splits "2.1 Method . . . . 17" into its text and number.
 export function readEntry(line) {
   const text = textOf(line);
-  const match = ending.exec(text);
+  const match = splitEnding(text);
   const dotted = dots.test(text);
   if (!match) return { text: text.replace(new RegExp(`${dots.source}\\s*$`, "u"), ""), number: null, dotted };
   const last = line.segments.at(-1);
   const apart = line.segments.length > 1 && /^[\s.…·‧_]*(\d{1,4}|[ivxlc]+)\s*$/iu.test(textOf(last)) && last.box[0] - line.segments.at(-2).box[2] > line.size * 1.2;
   if (!dotted && !apart) return { text, number: null, dotted };
-  const value = /\d/.test(match[2]) ? Number(match[2]) : romanValue(match[2]);
+  const value = /\d/.test(match.number) ? Number(match.number) : romanValue(match.number);
   if (!value) return { text, number: null, dotted };
-  return { text: match[1].replace(new RegExp(`${dots.source}\\s*$`, "u"), "").trimEnd(), number: match[2], value, roman: !/\d/.test(match[2]), dotted };
+  return { text: match.text.replace(new RegExp(`${dots.source}\\s*$`, "u"), "").trimEnd(), number: match.number, value, roman: !/\d/.test(match.number), dotted };
 }
 
 // Contents without dots look like a table with numbers. They start below their title and go on

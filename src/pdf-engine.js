@@ -3,6 +3,7 @@ import {
   AnnotationFlags, degrees, drawImage, EncryptedPDFError, PageSizes, PDFArray, PDFCheckBox, PDFDict, PDFDocument,
   PDFHexString, PDFName, PDFNumber, PDFRadioGroup, PDFRef, PDFStream, PDFString,
 } from "pdf-lib";
+import { loadPart } from "./epub/load.js";
 import { hasInternalDestination, pageAnnotations, pageCopier } from "./pdf-page-copy.js";
 
 const pdfType = "application/pdf";
@@ -209,15 +210,23 @@ export async function editPdf(file, edits) {
   return pdfResult(output);
 }
 
+function formWarnings({ drawn, missing }) {
+  return [
+    ...(drawn ? ["Form alanları sayfanın parçası oldu, çıktıda düzenlenemez."] : []),
+    ...(missing ? ["Bazı form alanlarındaki bilgiler PDF’de çizilmemiş, çıktıda görünmeyebilir. Önizlemeyi kontrol edin. Eksikse formu doldurduğunuz programda “PDF olarak yazdır” ile kaydedip yeniden deneyin."] : []),
+  ];
+}
+
 export async function mergePdfs(files) {
   if (files.length < 2) throw new Error("Birleştirmek için en az iki PDF seçin.");
 
   const output = await PDFDocument.create();
+  const fields = { drawn: 0, missing: 0 };
   for (const { file, pages } of files) {
     const source = await loadPdf(file);
-    await pageCopier(source)(output, resolvePages(pages, source));
+    await pageCopier(source, fields)(output, resolvePages(pages, source));
   }
-  return pdfResult(output);
+  return pdfResult(output, { warnings: formWarnings(fields) });
 }
 
 export async function splitPdf(file, groups) {
@@ -225,11 +234,12 @@ export async function splitPdf(file, groups) {
 
   const source = await loadPdf(file);
   const indices = groups.map(pages => resolvePages(pages, source));
-  const copyPagesTo = pageCopier(source);
+  const fields = { drawn: 0, missing: 0 };
+  const copyPagesTo = pageCopier(source, fields);
   if (indices.length === 1) {
     const output = await PDFDocument.create();
     await copyPagesTo(output, indices[0]);
-    return pdfResult(output);
+    return pdfResult(output, { warnings: formWarnings(fields) });
   }
 
   const entries = {};
@@ -244,7 +254,7 @@ export async function splitPdf(file, groups) {
   }
   // PDF streams are already compressed.
   const bytes = zipSync(entries, { level: 0 });
-  return { bytes, mimeType: zipType, pageCount, fileCount: indices.length };
+  return { bytes, mimeType: zipType, pageCount, fileCount: indices.length, warnings: formWarnings(fields) };
 }
 
 function matchesAt(bytes, signature, offset = 0) {
@@ -365,7 +375,7 @@ function isTiff(bytes) {
 }
 
 async function openTiff(file, buffer) {
-  const engine = await import("./tiff-engine.js");
+  const engine = await loadPart(import("./tiff-engine.js"));
   try {
     return { ...engine, tiff: engine.readTiff(buffer) };
   } catch (error) {
