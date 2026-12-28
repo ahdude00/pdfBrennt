@@ -566,6 +566,85 @@ function epubResult(result) {
   </section>`;
 }
 
+const markdownOptions = [
+  { id: "extras", label: "Notları, yorumları, formülleri ve gizli içeriği de yaz", detail: "Konuşmacı notları, silinmiş metin, gizli sayfa, satır ve slaytlar da girer. Dosyayı başkasıyla paylaşacaksanız kapatın." },
+  { id: "images", label: "Resimleri ayrı dosya olarak ekle", detail: "Resim varsa çıktı ZIP olur. Kapalıysa metinde yalnızca resmin yeri belirtilir." },
+  { id: "exact", label: "Excel’de yuvarlanan sayıların tam değerini de yaz", detail: "1.234,57 ₺ yerine 1.234,57 ₺ [1.234,56789] yazılır." },
+];
+
+export function markdownScreen(view) {
+  const { files } = view;
+  const locked = view.loading || view.busy ? "disabled" : "";
+  const scans = files.filter(file => file.scan?.likely).length;
+  const source = `${uploadZone("markdown-input", files.length ? "Dosya ekle" : "Dosyaları seç", "Word, Excel, PowerPoint veya PDF dosyalarını seçin ya da buraya sürükleyin.", ".docx,.xlsx,.pptx,.pdf,application/pdf", true)}
+    ${files.length ? `<ol class="file-list">${files.map((file, index) => sortableRow(file, index, view)).join("")}</ol>` : ""}
+    <div class="setting-box check-options">
+      <h3>Metne neler girsin?</h3>
+      ${markdownOptions.map(({ id, label, detail }) => `<label class="check-option">
+        <input type="checkbox" data-markdown-option="${id}" aria-describedby="markdown-${id}" ${view[id] ? "checked" : ""}>
+        <span><strong>${label}</strong><small id="markdown-${id}">${detail}</small></span>
+      </label>`).join("")}
+    </div>`;
+  return `${toolHeader("markdown", "Belgelerinizi yapay zekâ modellerinin kolay okuduğu Markdown metnine çevirin. Dönüşüm cihazınızda yapılır.")}
+    <div class="workspace">
+      <section class="panel" aria-labelledby="markdown-heading">
+        <div class="panel-title">
+          <div><h2 id="markdown-heading">Kaynak dosyalar</h2><p class="panel-lead">Farklı türde dosyaları birlikte seçebilirsiniz.</p></div>
+          ${files.length ? `<button type="button" class="text-button" data-clear ${locked}>Tümünü kaldır</button>` : ""}
+        </div>
+        ${progressOrFiles(view, source)}
+      </section>
+      <aside class="panel summary" aria-labelledby="markdown-summary">
+        <h2 id="markdown-summary">Markdown metni</h2>
+        ${files.length > 1 ? `<fieldset class="input-area" ${locked}><div class="mode-options udf-output" role="group" aria-label="Çıktı biçimi">
+          ${modeButton("document-output", "separate", "Ayrı dosyalar", view.output)}
+          ${modeButton("document-output", "merged", "Tek metinde birleştir", view.output)}
+        </div></fieldset>` : ""}
+        <dl><div><dt>Belge sayısı</dt><dd>${files.length || "—"}</dd></div></dl>
+        ${scans ? `<p class="notice document-notice">${icon("info", 17)}<span>${scans > 1 ? `${scans} PDF` : "Bir PDF"} taranmış görünüyor. Önce yazılar cihazınızda tanınır. Bu, sayfa başına birkaç saniye sürer ve ilk kullanımda yaklaşık 6 MB indirir.</span></p>` : ""}
+        ${actionButton("markdown", "Markdown’a çevir", view, !files.length)}
+        ${view.stop ? '<button class="button secondary ocr-stop" type="button" data-stop>Durdur</button>' : ""}
+        <p class="context-note">${icon("info", 15)}<span>Renkler, yazı tipleri ve sayfa düzeni Markdown’da yer almaz. PDF’lerde çizgisiz tablolar ve formüller bozulabilir, önemli tabloları karşılaştırın.</span></p>
+        ${privacyNote()}
+      </aside>
+    </div>${markdownResult(view.result)}`;
+}
+
+// Long texts would make the page slow. The file and the copy hold all of it.
+const longestPreview = 40_000;
+
+function markdownResult(result) {
+  if (!result) return "";
+  const { documents, shown = 0 } = result;
+  const current = documents[shown];
+  const words = (current.markdown.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+  const zip = result.mimeType === "application/zip";
+  const several = documents.length > 1;
+  const cut = current.markdown.length > longestPreview;
+  return `<section class="panel result" id="result" aria-labelledby="result-title">
+    <div class="result-header">
+      <div class="result-heading">
+        <span class="icon teal">${icon("check")}</span>
+        <div><h2 id="result-title">Metniniz hazır</h2><p class="panel-lead"><strong>${e(result.name)}</strong> · ${zip ? `${result.fileCount} dosya · ZIP` : "Markdown"}</p></div>
+      </div>
+      <a class="button" data-download href="${e(result.url)}" download="${e(result.name)}">${icon("download", 17)} ${zip ? "ZIP’i indir" : "MD dosyasını indir"}</a>
+    </div>
+    ${documents.filter(({ warnings, checks }) => warnings.length || checks.length).map(({ name, warnings, checks }) => `<div class="notice markdown-report">
+      ${several ? `<strong>${e(name)}</strong>` : ""}
+      <ul>${warnings.map(text => `<li>${e(text)}</li>`).join("")}${checks.map(({ text, pages }) => `<li>${e(text)}${pages ? ` <strong>Sayfa ${e(pages)}</strong>` : ""}</li>`).join("")}</ul>
+    </div>`).join("")}
+    <div class="markdown-preview-head">
+      ${several ? `<label class="field-label">Önizleme
+        <select class="control" id="markdown-document">${documents.map(({ name }, index) => `<option value="${index}" ${index === shown ? "selected" : ""}>${e(name)}</option>`).join("")}</select>
+      </label>` : '<h3>Önizleme</h3>'}
+      <span class="panel-lead">${words.toLocaleString("tr")} kelime</span>
+      <button class="button secondary" type="button" data-copy>Metni kopyala</button>
+    </div>
+    <pre class="markdown-preview" tabindex="0" aria-label="Markdown önizlemesi">${e(current.markdown.slice(0, longestPreview))}</pre>
+    ${cut ? '<p class="panel-lead">Önizleme burada bitiyor. Dosyada ve kopyaladığınız metinde devamı var.</p>' : ""}
+  </section>`;
+}
+
 function editCommand(command, label, disabled, glyph) {
   return `<button type="button" class="mode-button edit-command" data-edit-command="${command}" ${disabled ? "disabled" : ""}>
     ${glyph ? icon(glyph, 15) : ""}${label}</button>`;

@@ -1,6 +1,6 @@
 import { zipSync } from "fflate";
 import { catalog, escapeHtml, home, icon, iconTile, renderCatalog } from "./ui.js";
-import { convertScreen, editScreen, epubScreen, imageScreen, imageSelectionSummary, mergeScreen, ocrScreen, splitScreen, thumbnailSize } from "./screens.js";
+import { convertScreen, editScreen, epubScreen, imageScreen, imageSelectionSummary, markdownScreen, mergeScreen, ocrScreen, splitScreen, thumbnailSize } from "./screens.js";
 import { showAnnouncement } from "./announcement.js";
 import { loadPart } from "./epub/load.js";
 import { formatRange, parseRange } from "./page-ranges.js";
@@ -20,6 +20,8 @@ const state = {
   ocr: { file: null },
   // mode: "flow" adapts the text to the screen, "fixed" keeps the pages.
   epub: { file: null, mode: "flow", title: "", author: "" },
+  // extras: notes, comments, formulas and hidden parts. exact: full values beside rounded numbers.
+  markdown: { files: [], output: "separate", extras: true, images: true, exact: false },
   convert: {
     files: [], kind: "image", size: "original",
     // output: "separate" gives one PDF per document (a ZIP when there are several), "merged" one PDF.
@@ -41,6 +43,7 @@ const routes = {
   gorsel: { key: "raster", screen: imageScreen },
   ocr: { key: "ocr", screen: ocrScreen },
   epub: { key: "epub", screen: epubScreen },
+  markdown: { key: "markdown", screen: markdownScreen },
 };
 let route;
 let nextFileId = 0;
@@ -273,6 +276,10 @@ function discardResult(view) {
 function fileFormat(file, key) {
   if (key === "udf") return /\.udf$/i.test(file.name) ? "UDF" : "";
   if (officeFormats[key]) return officeFormats[key].pattern.test(file.name) ? officeFormats[key].format : "";
+  if (key === "markdown") {
+    const office = Object.values(officeFormats).find(({ pattern }) => pattern.test(file.name));
+    if (office) return office.format;
+  }
   if (key !== "convert") return /\.pdf$/i.test(file.name) || file.type === "application/pdf" ? "PDF" : "";
   if (/\.png$/i.test(file.name) || file.type === "image/png") return "PNG";
   if (/\.jpe?g$/i.test(file.name) || file.type === "image/jpeg") return "JPEG";
@@ -304,6 +311,9 @@ async function loadFiles(key, files) {
       const format = fileFormat(file, udf ? "udf" : kind ?? key);
       try {
         if (!format) {
+          const older = key === "markdown" && Object.values(officeFormats).find(({ others }) => others.test(file.name));
+          if (older) throw new Error(`Bu biçim desteklenmiyor. Dosyayı ${older.program} ${older.extension} olarak kaydedip yeniden seçin.`);
+          if (key === "markdown") throw new Error("Word (.docx), Excel (.xlsx), PowerPoint (.pptx) veya PDF dosyası seçin.");
           if (office?.others.test(file.name)) throw new Error(`Bu biçim desteklenmiyor. Dosyayı ${office.program} ${office.extension} olarak kaydedip yeniden seçin.`);
           const supported = udf ? "UDF" : office ? office.format : key === "convert" ? "PNG, JPEG veya TIFF" : "PDF";
           throw new Error(`${supported} dosyası seçin.`);
@@ -332,6 +342,15 @@ async function loadFiles(key, files) {
             attachment.pages = pageCount;
             if (pageCount > 1) attachment.kind = `${attachment.kind} · ${pageCount} sayfa`;
           }
+          view.files.push(attachment);
+        } else if (key === "markdown") {
+          if (view.files.length >= maxDocuments) throw new Error(`En fazla ${maxDocuments} belge birlikte dönüştürülebilir.`);
+          attachment.kind = fileSizeLabel(file.size);
+          if (format === "PDF") {
+            const { inspectForEpub } = await loadPart(import("./epub/convert.js"));
+            const { pages, scan } = await inspectForEpub(file);
+            Object.assign(attachment, { pages, scan, kind: `${attachment.kind} · ${pages} sayfa${scan.likely ? " · taranmış" : ""}` });
+          } else await runPdfOperation(Object.values(officeFormats).find(office => office.format === format).inspect, file);
           view.files.push(attachment);
         } else if (key === "epub") {
           const { inspectForEpub } = await loadPart(import("./epub/convert.js"));
@@ -531,6 +550,12 @@ function actionRequest(key, view, { bridge, recognize }) {
     const options = { mode, title, author, recognize: recognize ?? scan.likely };
     return { operation: "epub", args: [file, options], name: outputName(name.replace(/\.pdf$/i, ""), "epub", "kitap") };
   }
+  if (key === "markdown") {
+    if (!view.files.length) return null;
+    const { files, extras, images, exact, output } = view;
+    const name = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, "") : "markdown-belgeleri";
+    return { operation: "markdown", args: [[...files], { extras, images, exact, merged: output === "merged" }], name };
+  }
   if (key === "raster") {
     const { count, pages } = rasterSelection(view);
     if (!count) return null;
@@ -594,6 +619,15 @@ async function processFiles(key, { bridge = false, recognize } = {}) {
       const [file, options] = request.args;
       const { type, preview: previewHtml, ...book } = await convertPdfToEpub(file, { ...options, progress: text => showProgress(key, view, text), signal });
       result = { ...book, previewHtml, mimeType: type, recognized: options.recognize };
+    } else if (request.operation === "markdown") {
+      view.stop = new AbortController();
+      const { signal } = view.stop;
+      renderActive(key);
+      focusStop(key);
+      const { convertToMarkdown } = await loadPart(import("./markdown/convert.js"));
+      const [files, options] = request.args;
+      result = await convertToMarkdown(files, { ...options, progress: text => showProgress(key, view, text), signal });
+      request.name = outputName(request.name, result.extension, "belge");
     } else if (request.operation === "pdfToImages") {
       const { pdfToImages } = await loadPart(import("./pdf-images.js"));
       result = await pdfToImages(...request.args, (done, total) => showProgress(key, view, `${done} / ${total} sayfa`));
@@ -633,6 +667,17 @@ function showProgress(key, view, text) {
   view.progress = text;
   const line = toolView(activeKey()) === view ? app.querySelector(".operation-status") : null;
   if (line) line.textContent = text ? `İşlem sürüyor… ${text}` : "İşlem sürüyor…";
+}
+
+async function copyMarkdown(button, { documents, shown = 0 }) {
+  const label = button.textContent;
+  try {
+    await navigator.clipboard.writeText(documents[shown].markdown);
+    button.textContent = "Kopyalandı";
+  } catch {
+    button.textContent = "Kopyalanamadı, dosyayı indirin";
+  }
+  setTimeout(() => { button.textContent = label; }, 2500);
 }
 
 function moveFile(view, id, index, action) {
@@ -759,6 +804,15 @@ app.addEventListener("change", ({ target }) => {
     view[target.id === "excel-layout" ? "layout" : "numbers"] = target.value;
     discardResult(view);
   }
+  if (target.dataset.markdownOption) {
+    state.markdown[target.dataset.markdownOption] = target.checked;
+    discardResult(state.markdown);
+  }
+  if (target.id === "markdown-document") {
+    state.markdown.result.shown = Number(target.value);
+    render();
+    app.querySelector("#markdown-document")?.focus({ preventScroll: true });
+  }
   if (target.id === "image-format" || target.id === "image-dpi") {
     const view = state.raster;
     if (target.id === "image-format") view.format = target.value;
@@ -843,6 +897,7 @@ app.addEventListener("click", event => {
     view.stop?.abort();
     button.disabled = true;
   }
+  if (button.hasAttribute("data-copy")) void copyMarkdown(button, view.result);
   if (button.hasAttribute("data-clear")) clearFiles(view);
   if (button.hasAttribute("data-clear-fonts") && holdsDocuments(view)) {
     view.fonts.clear();

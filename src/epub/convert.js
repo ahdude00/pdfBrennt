@@ -109,7 +109,9 @@ export async function inspectForEpub(file) {
   }
 }
 
-export async function convertPdfToEpub(file, { mode = "flow", title = "", author = "", recognize = false, progress: show = () => {}, signal } = {}) {
+// Reads a PDF and hands it to the worker. `write` holds what the worker needs beside the mode, and
+// `writing` is the status line meanwhile. Returns { result, pageCount, warnings }.
+export async function convertPdf(file, { mode, title = "", author = "", recognize = false, progress: show = () => {}, signal, write = {}, writing }) {
   const wait = untilAborted(signal);
   // Work that is still ending after a stop must not write over the next status line.
   const progress = text => { if (!signal?.aborted) show(text); };
@@ -142,15 +144,21 @@ export async function convertPdfToEpub(file, { mode = "flow", title = "", author
     // A damaged page can still hold something. Only a book of nothing but empty damaged pages is refused.
     if (model.warnings.some(({ code }) => code === "page") && model.pages.every(({ items }) => !items.length)) throw conversionError(new Error("No page could be read."));
     const fallback = file.name.replace(/\.pdf$/i, "");
-    const { bytes, preview, report } = await makeBook({ ...model, title: title.trim() || fallback, author: author.trim() }, { mode, now: Date.now() }, {
+    const result = await makeBook({ ...model, title: title.trim() || fallback, author: author.trim() }, { mode, now: Date.now(), ...write }, {
       run: (...args) => runPdfOperation("epub", ...args),
       signal,
-      sent: () => progress(mode === "flow" ? "Başlıklar, paragraflar ve görseller sıralanıyor" : "Sayfalar yazılıyor"),
+      sent: () => progress(writing),
     });
-    return { name: `${fallback || "kitap"}.epub`, bytes, type: "application/epub+zip", pageCount, mode, warnings, report, preview };
+    return { result, pageCount, warnings };
   } catch (error) {
     throw signal?.aborted ? stopped() : error;
   } finally {
     wait.end();
   }
+}
+
+export async function convertPdfToEpub(file, { mode = "flow", ...options } = {}) {
+  const writing = mode === "flow" ? "Başlıklar, paragraflar ve görseller sıralanıyor" : "Sayfalar yazılıyor";
+  const { result: { bytes, preview, report }, pageCount, warnings } = await convertPdf(file, { mode, ...options, writing });
+  return { name: `${file.name.replace(/\.pdf$/i, "") || "kitap"}.epub`, bytes, type: "application/epub+zip", pageCount, mode, warnings, report, preview };
 }

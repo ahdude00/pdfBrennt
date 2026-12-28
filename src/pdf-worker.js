@@ -52,7 +52,7 @@ const operations = {
   prepareTextLayer: async () => (await textEngine()).prepareTextLayer(),
   addTextLayer: async (...args) => (await textEngine()).addTextLayer(...args),
   epub, editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf,
-  ...Object.fromEntries(["inspectWord", "wordToPdf", "inspectExcel", "excelToPdf", "inspectPowerPoint", "powerPointToPdf"]
+  ...Object.fromEntries(["inspectWord", "wordToPdf", "inspectExcel", "excelToPdf", "inspectPowerPoint", "powerPointToPdf", "officeToMarkdown"]
     .map(name => [name, async (...args) => (await officeEngine())[name](...args)])),
 };
 let queue = Promise.resolve();

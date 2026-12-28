@@ -82,6 +82,17 @@ Tesseract ve PP-OCRv6, dokuz farklı kalitede 27 sentetik Türkçe tarama üzeri
 
 `src/ocr/recognize.js` sayfaları PDF.js ile çizer ve okutur, `src/ocr/text-layer.js` kelimeleri sayfaya çizilmeyen metin (`Tr 3`) olarak yazar. Gerçek taramalarla, fiziksel telefonda ve iOS Safari’de deneme bekliyor.
 
+### Markdown’a çevirme — uygulandı
+
+Amaç, hassas belgeleri cihazdan çıkarmadan yerel yapay zekâ modellerine okutmaktır. Hazır tarayıcı projeleri (Aralık 2026) çok yeniydi ya da notları ve gizli içeriği bildirmeden atlıyordu; bu yüzden sitedeki motorlar kullanıldı.
+
+- `src/markdown/office.js` dosyayı reamkit ile okur. Motorun atladığı konuşmacı notları, slayt yorumları, silinmiş metin ve formüller dosyanın XML’inden alınır. reamkit’in kendi Markdown yazıcısı kullanılmaz; o, üstbilgiyi, grafik verilerini ve birleşik hücreleri bırakır.
+- `src/markdown/flow.js` Word ve PowerPoint’i, `src/markdown/excel.js` çalışma sayfalarını, `src/markdown/book.js` PDF’den çıkan blokları yazar. Ortak biçimler `src/markdown/write.js` içindedir.
+- `src/markdown/completeness.js` Office dosyasındaki metinleri ayrıca okur ve çıktıda arar. Bulunmayanlar dosyanın sonuna eklenir.
+- `src/markdown/convert.js` ekranın tarafıdır: dosyaları sırayla çevirir, tek dosya veya ZIP hazırlar.
+
+Bilinen sınırlar: gerçek belgeler ve yerel modellerle ölçüm bekliyor. PDF’de çizgisiz tablolar düz metne dönebilir. Sonraki adım, zor tablolar için tarayıcıda çalışan bir tablo modelini (Table Transformer, yaklaşık 30 MB) mevcut çözümleyiciyle karşılaştırmaktır.
+
 ### PDF’den EPUB’a — uygulandı
 
 Ekran iki çıktı sunar. **Rahat oku** yeniden akan, **Düzeni koru** sayfa düzeni sabit bir EPUB 3 üretir. Sayfaların fotoğrafı çekilmez. İki yolda da metin gerçek metin, çizimler SVG olarak kalır.

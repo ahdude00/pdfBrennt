@@ -5,6 +5,7 @@ import { buildBook } from "./layout/index.js";
 import { writeFlowEpub } from "./flow.js";
 import { writeFixedEpub } from "./fixed.js";
 import { previewFixed, previewFlow } from "./preview.js";
+import { bookToMarkdown } from "../markdown/book.js";
 
 const previewBlocks = 120;
 const previewPages = 6;
@@ -21,9 +22,9 @@ const steps = {
     for (const [name, image] of images) model.images.set(name, image);
     return {};
   },
-  finish({ mode, now }) {
+  finish({ mode, now, ...options }) {
     try {
-      return write(mode, now);
+      return write(mode, now, options);
     } finally {
       model = null;
     }
@@ -34,12 +35,13 @@ const steps = {
   },
 };
 
-function write(mode, now) {
+function write(mode, now, options) {
   if (mode === "fixed") {
     const { bytes, warnings } = writeFixedEpub(model, { now });
     return { bytes, preview: previewFixed(model, { limit: previewPages }), report: describeFixed(model, warnings) };
   }
   const book = buildBook(model);
+  if (mode === "markdown") return { ...bookToMarkdown(model, book, options), report: describeFlow(model, book.report) };
   return {
     bytes: writeFlowEpub(model, book, { now }),
     preview: previewFlow(model, book, { limit: previewBlocks }),
