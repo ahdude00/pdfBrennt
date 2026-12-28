@@ -2,7 +2,9 @@ import { loadPart, notLoaded } from "./epub/load.js";
 import { editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf } from "./pdf-engine.js";
 
 // The Office engine is large, so it loads with the first Office document.
-const officeEngine = () => import("./office/engine.js");
+const officeEngine = () => loadPart(import("./office/engine.js"));
+
+const textEngine = () => loadPart(import("./ocr/engine.js"));
 
 // A long book takes a while to lay out. It gets a worker of its own, because only ending a worker
 // stops such work at once. The operations here still run one after another.
@@ -47,8 +49,8 @@ async function epub(step, job, data) {
 }
 
 const operations = {
-  prepareTextLayer: async () => (await import("./ocr/engine.js")).prepareTextLayer(),
-  addTextLayer: async (...args) => (await import("./ocr/engine.js")).addTextLayer(...args),
+  prepareTextLayer: async () => (await textEngine()).prepareTextLayer(),
+  addTextLayer: async (...args) => (await textEngine()).addTextLayer(...args),
   epub, editPdf, inspectPdf, inspectTiff, mergePdfs, splitPdf, imagesToPdf,
   ...Object.fromEntries(["inspectWord", "wordToPdf", "inspectExcel", "excelToPdf", "inspectPowerPoint", "powerPointToPdf"]
     .map(name => [name, async (...args) => (await officeEngine())[name](...args)])),

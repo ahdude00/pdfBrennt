@@ -105,6 +105,7 @@ export function listNumber(members, index) {
 // NUMBER_DOT_3: "1.2.3." with the counters of every level up to this one.
 export function outlineLabel(members, index) {
   const own = members[index];
+  if (own.level < 1) return "";
   const counts = new Array(own.level).fill(0);
   const done = new Set();
   let current = own.level;

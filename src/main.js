@@ -316,8 +316,9 @@ async function loadFiles(key, files) {
           if (office) await runPdfOperation(office.inspect, file);
           else if (udf) {
             if (!file.size || file.size > bridgeFileSizeLimit) throw new Error("16 MB veya daha küçük, geçerli bir UDF seçin.");
+            // Outside the block below: a failed download says nothing about the document.
+            const { inspectUdfFonts } = await loadPart(import("./udf-engine.js"));
             try {
-              const { inspectUdfFonts } = await import("./udf-engine.js");
               attachment.fontRequirements = await inspectUdfFonts(file, view.defaultFontFamily);
             } catch (error) {
               // UYAP Editör cannot open this document either, so the bridge is not offered.
@@ -385,7 +386,7 @@ async function selectUdfDefaultFont(select) {
   view.loading = true;
   view.problem = "";
   try {
-    const { inspectUdfFonts } = await import("./udf-engine.js");
+    const { inspectUdfFonts } = await loadPart(import("./udf-engine.js"));
     const requirements = await Promise.all(readable.map(file => inspectUdfFonts(file.file, family)));
     readable.forEach((file, index) => { file.fontRequirements = requirements[index]; });
     view.defaultFontFamily = family;
@@ -406,7 +407,7 @@ async function addDocumentFonts(files) {
   view.problem = "";
   renderActive("convert");
   try {
-    const { loadUdfCustomFonts } = await import("./udf-custom-fonts.js");
+    const { loadUdfCustomFonts } = await loadPart(import("./udf-custom-fonts.js"));
     const added = await loadUdfCustomFonts(files);
     const whole = officeKind(view) && [...added.values()].flatMap(({ faces }) => Object.values(faces)).find(({ subset }) => !subset);
     if (whole) throw new Error(`“${whole.fileName}” PDF’ye yalnızca bütün olarak gömülebilir. Office dönüşümü bu yazı tipini kullanamaz.`);
@@ -455,7 +456,7 @@ function batchWarnings(outputs) {
 // directly (Chrome asks its permission for that request).
 async function convertUdf(file, { bridge, fonts, family }) {
   if (bridge) return bridgeToPdf(file);
-  const { udfToPdf } = await import("./udf-engine.js");
+  const { udfToPdf } = await loadPart(import("./udf-engine.js"));
   return udfToPdf(file, fonts, family);
 }
 
@@ -579,7 +580,7 @@ async function processFiles(key, { bridge = false, recognize } = {}) {
     if (request.operation === "documents") {
       result = await convertDocuments(...request.args, (done, total, message) => showProgress(key, view, message ?? (total > 1 ? `${done} / ${total} belge` : "")));
     } else if (request.operation === "ocr") {
-      const { recognizePdf } = await import("./ocr/recognize.js");
+      const { recognizePdf } = await loadPart(import("./ocr/recognize.js"));
       view.stop = new AbortController();
       renderActive(key);
       focusStop(key);
@@ -594,7 +595,7 @@ async function processFiles(key, { bridge = false, recognize } = {}) {
       const { type, preview: previewHtml, ...book } = await convertPdfToEpub(file, { ...options, progress: text => showProgress(key, view, text), signal });
       result = { ...book, previewHtml, mimeType: type, recognized: options.recognize };
     } else if (request.operation === "pdfToImages") {
-      const { pdfToImages } = await import("./pdf-images.js");
+      const { pdfToImages } = await loadPart(import("./pdf-images.js"));
       result = await pdfToImages(...request.args, (done, total) => showProgress(key, view, `${done} / ${total} sayfa`));
     } else {
       result = await runPdfOperation(request.operation, ...request.args);

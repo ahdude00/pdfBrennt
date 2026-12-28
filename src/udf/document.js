@@ -7,6 +7,7 @@ import { listNumber, outlineLabel } from "./lists.js";
 export const maxFileBytes = 16 * 1024 * 1024;
 const maxTextCharacters = 400000;
 const maxArchiveEntries = 16;
+const deepestListLevel = 100;
 export const unsupported = "Bu UDF, dönüştürücünün birebir çizebildiği düzenin dışında.";
 
 export class UdfError extends Error {
@@ -275,6 +276,8 @@ export function parseUdf(bytes) {
     const numberedAttribute = flag(fields.Numbered);
     let level = javaInt(fields.ListLevel, 0);
     if (level === 0) level = 1;
+    // The label of a level names every level above it.
+    if (level > deepestListLevel) fail("Bu UDF çok derin bir liste düzeyi içeriyor. Bu liste henüz birebir dönüştürülemiyor.");
     const sec = level >= 1 && level <= 6 ? fields[`SecListTypeLevel${level}`] ?? null : null;
     // With both flags set, the level's own style decides, and without one the
     // paragraph is numbered.

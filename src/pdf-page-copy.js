@@ -4,6 +4,8 @@
 import {
   decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream,
 } from "pdf-lib";
+import { drawFormFields } from "./pdf-form-fields.js";
+import { layeredCopier } from "./pdf-layers.js";
 
 const key = name => PDFName.of(name);
 
@@ -116,11 +118,13 @@ function keepOwnXObjects(node) {
 
 // Prepares a loaded document for copying and returns the function that copies pages of it,
 // given by index, to the end of another document. The source document cannot be used for
-// anything else afterwards.
-export function pageCopier(source) {
+// anything else afterwards. `fields` counts the form fields that were drawn into the pages and
+// those whose value has no drawing.
+export function pageCopier(source, fields = { drawn: 0, missing: 0 }) {
   const { context } = source;
   const pages = source.getPages();
   const leaves = new Set(pages.map(page => page.node));
+  const copyPages = layeredCopier(source);
   const detached = new Map();
   const detach = ref => {
     const object = context.lookup(ref);
@@ -146,11 +150,16 @@ export function pageCopier(source) {
     const kept = new Set(selected.flatMap(page => [...ownRefs.get(page.node)]));
     for (const ref of kept) if (detached.has(ref)) context.assign(ref, detached.get(ref));
     try {
+      for (const page of selected) {
+        const { drawn, missing } = drawFormFields(page);
+        fields.drawn += drawn;
+        fields.missing += missing;
+      }
       if (selected.length < pages.length) for (const { node } of selected) keepOwnXObjects(node);
       for (const { entries, index, annotation } of pageAnnotations(selected)) {
         if (!(annotation instanceof PDFDict) || hasInternalDestination(annotation)) entries.remove(index);
       }
-      const copies = await output.copyPages(source, indices);
+      const copies = await copyPages(output, indices);
       for (const page of copies) output.addPage(page);
       for (const { page, annotation } of pageAnnotations(copies)) annotation.set(key("P"), page.ref);
       return copies;

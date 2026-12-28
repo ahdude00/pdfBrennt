@@ -143,3 +143,15 @@ test("text that a page already has stays", async () => {
   assert.match(text, /IMZA SATIRI/u);
   assert.match(text, /kelime/u);
 });
+
+test("a second text layer leaves the first one readable", async () => {
+  const document = await PDFDocument.create();
+  document.addPage([300, 200]);
+  const word = (text, y) => ({ text, x0: 20, y0: y, x1: 120, y1: y, size: 12 });
+  const first = await addTextLayer(await document.save(), [{ pageNumber: 1, words: [word("Merhaba", 150)] }], font);
+  const { bytes } = await addTextLayer(first.bytes, [{ pageNumber: 1, words: [word("ÇĞŞ", 100)] }], font);
+  const task = getDocument({ data: bytes, verbosity: 0 });
+  const { items } = await (await (await task.promise).getPage(1)).getTextContent();
+  await task.destroy();
+  assert.deepEqual(items.map(({ str }) => str.trim()).filter(Boolean), ["Merhaba", "ÇĞŞ"]);
+});

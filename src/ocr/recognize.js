@@ -143,6 +143,7 @@ export async function recognizePdf(file, { progress = () => {}, signal } = {}) {
   const { pdf, close } = await openPdfDocument(file);
   const engines = [];
   const canvases = [];
+  let ended = false;
   // Ending the engines also ends a page that is being read.
   const stop = () => { for (const engine of engines) void engine.terminate(); };
   let onAbort;
@@ -164,11 +165,12 @@ export async function recognizePdf(file, { progress = () => {}, signal } = {}) {
     let done = 0;
     const lane = async () => {
       const engine = await startEngine();
-      engines.push(engine);
-      if (signal?.aborted) {
-        stop();
+      // Another page can fail, or the visitor stop, while this engine still starts.
+      if (ended || signal?.aborted) {
+        void engine.terminate();
         throw stopped();
       }
+      engines.push(engine);
       const canvas = document.createElement("canvas");
       canvases.push(canvas);
       let guess = 0;
@@ -215,6 +217,7 @@ export async function recognizePdf(file, { progress = () => {}, signal } = {}) {
     if (blank.length) warnings.push(`Şu sayfalarda okunabilir metin bulunamadı: ${pageList(blank)}.`);
     return { ...result, warnings };
   } finally {
+    ended = true;
     signal?.removeEventListener("abort", onAbort);
     stop();
     for (const canvas of canvases) canvas.width = canvas.height = 0;
