@@ -1,6 +1,7 @@
 // Worker entry for Office conversion. The conversions live in ../word, ../excel and ../powerpoint.
 import { convertExcel, inspectExcel as inspectWorkbook } from "../excel/convert.js";
 import { convertPowerPoint, inspectPowerPoint as inspectPresentation } from "../powerpoint/convert.js";
+import { officeToMarkdown as toMarkdown } from "../markdown/office.js";
 import { convertWord, inspectWord as inspectDocument } from "../word/convert.js";
 import { fallbackFamily } from "./fonts.js";
 import { maxOfficeFileBytes, OfficeError } from "./shared.js";
@@ -57,12 +58,12 @@ async function readFile(file) {
   return new Uint8Array(await file.arrayBuffer());
 }
 
-async function convert(run, program) {
+async function convert(run, program, form = "PDF") {
   try {
     return await run();
   } catch (error) {
     if (error instanceof OfficeError) throw error;
-    throw new OfficeError(`Bu belge dönüştürülemedi. Belgeyi ${program} PDF olarak dışa aktarabilirsiniz.`, { cause: error });
+    throw new OfficeError(`Bu belge dönüştürülemedi. Belgeyi ${program} ${form} olarak dışa aktarabilirsiniz.`, { cause: error });
   }
 }
 
@@ -79,6 +80,12 @@ export async function inspectExcel(file) {
 export async function inspectPowerPoint(file) {
   inspectPresentation(await readFile(file));
   return {};
+}
+
+export async function officeToMarkdown(file, options) {
+  const bytes = await readFile(file);
+  const programs = { word: "Word’de", excel: "Excel’de", powerpoint: "PowerPoint’te" };
+  return convert(() => toMarkdown(bytes, options), programs[options.kind], "düz metin");
 }
 
 export async function powerPointToPdf(file, customFonts) {

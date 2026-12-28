@@ -8,7 +8,7 @@ const bytesPerStep = 8 * 1024 * 1024;
 
 export const stopped = () => new Error("Dönüştürme durduruldu.");
 const tooLarge = "Bu PDF, cihazın belleği için çok büyük. “PDF Ayır” ile bölüp parçaları ayrı ayrı dönüştürebilirsiniz.";
-const failed = "Bu PDF e-kitaba çevrilemedi. Diğer okuma seçeneğini deneyin. Yine olmazsa PDF’yi oluşturan programda yeniden kaydedin.";
+export const failed = "Bu PDF e-kitaba çevrilemedi. Diğer okuma seçeneğini deneyin. Yine olmazsa PDF’yi oluşturan programda yeniden kaydedin.";
 
 // What went wrong inside is no message for the visitor. Only these two already say what helps.
 export function conversionError(cause) {

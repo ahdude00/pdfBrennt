@@ -25,7 +25,7 @@ export function inspectExcel(bytes) {
   if (visibleSheets(workbook).every(isEmpty)) throw new OfficeError("Çalışma kitabında yazdırılacak bir şey yok.");
 }
 
-const turkishErrors = {
+export const turkishErrors = {
   "#DIV/0!": "#SAYI/0!", "#N/A": "#YOK", "#NAME?": "#AD?", "#NULL!": "#BOŞ!", "#NUM!": "#SAYI!", "#REF!": "#BAŞV!", "#VALUE!": "#DEĞER!",
 };
 

@@ -3,10 +3,10 @@
 import { escapeHtml, icon } from "./ui.js";
 
 export const news = {
-  id: "2026-12-epub",
-  text: "PDF’lerinizi telefonda rahat okunan e-kitaplara çevirin.",
+  id: "2026-12-markdown",
+  text: "Word, Excel, PowerPoint ve PDF dosyalarını yapay zekânın kolay okuduğu metne çevirin.",
   links: [
-    { label: "PDF’den EPUB’a", route: "epub" },
+    { label: "Markdown’a Çevir", route: "markdown" },
   ],
 };
 const storageKey = "pdfbrennt-duyuru";
